@@ -1,10 +1,13 @@
-const CACHE_NAME = 'pickupboard-pwa-v2.1.7';
+const CACHE_VERSION = '2.1.8';
+const CACHE_PREFIX = 'pickupboard-pwa-';
+const CACHE_NAME = `${CACHE_PREFIX}v${CACHE_VERSION}`;
+const NAVIGATION_TIMEOUT_MS = 2000;
 const PRECACHE_ASSETS = [
   './',
   './index.html',
-  './styles.css',
-  './i18n.js',
-  './app.js',
+  `./styles.css?v=${CACHE_VERSION}`,
+  `./i18n.js?v=${CACHE_VERSION}`,
+  `./app.js?v=${CACHE_VERSION}`,
   './manifest.json',
   './icons/icon-192.png',
   './icons/icon-512.png',
@@ -15,7 +18,9 @@ const PRECACHE_ASSETS = [
 self.addEventListener('install', (event) => {
   event.waitUntil(
     caches.open(CACHE_NAME)
-      .then((cache) => cache.addAll(PRECACHE_ASSETS))
+      .then((cache) =>
+        cache.addAll(PRECACHE_ASSETS.map((url) => new Request(url, { cache: 'reload' })))
+      )
       .then(() => self.skipWaiting())
   );
 });
@@ -26,7 +31,8 @@ self.addEventListener('activate', (event) => {
       .then((keys) =>
         Promise.all(
           keys
-            .filter((key) => key !== CACHE_NAME)
+            // Only remove older Pickup Board caches; never delete caches of sibling GitHub Pages apps
+            .filter((key) => key.startsWith(CACHE_PREFIX) && key !== CACHE_NAME)
             .map((key) => caches.delete(key))
         )
       )
@@ -34,43 +40,68 @@ self.addEventListener('activate', (event) => {
   );
 });
 
+function matchOwnCache(request) {
+  return caches.open(CACHE_NAME).then((cache) => cache.match(request));
+}
+
+function fetchWithTimeout(request, timeoutMs) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  return fetch(request, { signal: controller.signal }).finally(() => clearTimeout(timer));
+}
+
 self.addEventListener('fetch', (event) => {
   if (event.request.method !== 'GET') return;
 
   const url = new URL(event.request.url);
   if (url.origin !== self.location.origin) return;
 
-  // Navigation requests (including magic link URLs like /?name=Peter+Wolf&show=1):
-  // Network-first with instant fallback to cached ./index.html so offline launch always works.
+  // Navigation requests for the app shell (including hash magic links like /#name=Peter+Wolf&show=1):
+  // Network-first with a strict 2s timeout so flaky airport Wi-Fi / captive portals
+  // fall back immediately to cached ./index.html instead of hanging 30-60s.
   if (event.request.mode === 'navigate') {
+    const scopePath = new URL(self.registration.scope).pathname;
+    const isAppShellPath = url.pathname === scopePath || url.pathname === `${scopePath}index.html`;
+    if (!isAppShellPath) return;
+
     event.respondWith(
-      fetch(event.request)
+      fetchWithTimeout(new Request('./index.html', { cache: 'no-cache' }), NAVIGATION_TIMEOUT_MS)
         .then((response) => {
-          if (response && response.ok) {
+          const contentType = (response.headers.get('content-type') || '').toLowerCase();
+          if (response && response.ok && contentType.includes('text/html')) {
             const copy = response.clone();
-            caches.open(CACHE_NAME).then((cache) => cache.put('./index.html', copy));
+            event.waitUntil(
+              caches.open(CACHE_NAME).then((cache) => cache.put('./index.html', copy))
+            );
+            return response;
           }
-          return response;
+          return matchOwnCache('./index.html').then((cached) => cached || response);
         })
-        .catch(() => caches.match('./index.html'))
+        .catch(() => matchOwnCache('./index.html'))
     );
     return;
   }
 
-  // Static assets: Cache-first with background revalidation (stale-while-revalidate)
+  // Static assets: Cache-first scoped to our own cache with guarded background revalidation
   event.respondWith(
-    caches.match(event.request).then((cached) => {
+    matchOwnCache(event.request).then((cached) => {
       const networkFetch = fetch(event.request)
         .then((response) => {
           if (response && response.ok) {
             const copy = response.clone();
-            caches.open(CACHE_NAME).then((cache) => cache.put(event.request, copy));
+            return caches.open(CACHE_NAME)
+              .then((cache) => cache.put(event.request, copy))
+              .then(() => response);
           }
           return response;
         })
         .catch(() => cached);
 
-      return cached || networkFetch;
+      if (cached) {
+        event.waitUntil(networkFetch);
+        return cached;
+      }
+      return networkFetch;
     })
   );
 });

@@ -1,6 +1,6 @@
 /* ==========================================================================
    Pickup Board — Taxi & Chauffeur PWA Design System
-   1:1 visual companion to Android app (v2.1.4)
+   1:1 visual companion to Android app (v2.1.8)
    ========================================================================== */
 
 :root {
@@ -91,6 +91,7 @@ select {
    ========================================================================== */
 
 .app-shell {
+  min-height: 100vh;
   min-height: 100dvh;
   display: flex;
   flex-direction: column;
@@ -468,7 +469,9 @@ body.dark-mode .input-box:focus-within {
   border: none;
   background: transparent;
   color: var(--text-primary);
-  padding: 8px 10px 8px 12px;
+  padding-block: 8px;
+  padding-inline-start: 12px;
+  padding-inline-end: 10px;
   display: inline-flex;
   align-items: center;
   gap: 7px;
@@ -496,7 +499,9 @@ body.dark-mode .input-box:focus-within {
   border: none;
   background: transparent;
   color: var(--text-secondary);
-  padding: 8px 10px 8px 4px;
+  padding-block: 8px;
+  padding-inline-start: 4px;
+  padding-inline-end: 10px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -576,7 +581,8 @@ body.dark-mode .input-box:focus-within {
   position: fixed;
   inset: 0;
   z-index: 100;
-  width: 100vw;
+  width: 100%;
+  height: 100vh;
   height: 100dvh;
   display: flex;
   flex-direction: column;
@@ -592,6 +598,10 @@ body.dark-mode .input-box:focus-within {
 
 .board-view.hidden {
   display: none;
+}
+
+.board-view:focus {
+  outline: none;
 }
 
 /* Chalkboard wooden frame look (exact match to Android BoardScreen.kt) */
@@ -902,9 +912,23 @@ body.dark-mode .input-box:focus-within {
   border-color: var(--yellow-primary);
 }
 
+.switch input:focus-visible + .switch-track {
+  outline: 2px solid var(--text-primary);
+  outline-offset: 2px;
+}
+
 .switch input:checked + .switch-track::after {
   transform: translateX(22px);
   background: #000000;
+}
+
+[dir="rtl"] .switch-track::after {
+  left: auto;
+  right: 3px;
+}
+
+[dir="rtl"] .switch input:checked + .switch-track::after {
+  transform: translateX(-22px);
 }
 
 .section-label {
@@ -1062,6 +1086,35 @@ body.dark-mode .theme-check {
 .toast.visible {
   opacity: 1;
   transform: translateX(-50%) translateY(0);
+}
+
+.sr-only-focusable {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.sr-only-focusable:focus-visible {
+  position: fixed;
+  top: max(16px, env(safe-area-inset-top));
+  inset-inline-end: max(16px, env(safe-area-inset-right));
+  width: auto;
+  height: auto;
+  margin: 0;
+  padding: 10px 16px;
+  clip: auto;
+  border-radius: var(--radius-pill);
+  background: rgba(0, 0, 0, 0.85);
+  color: #FFFFFF;
+  font-size: 0.9rem;
+  font-weight: 700;
+  z-index: 120;
 }
 
 .hidden {

@@ -1,11 +1,13 @@
 (() => {
   'use strict';
 
-  const APP_VERSION = '2.1.7';
+  const APP_VERSION = '2.1.8';
   const STORAGE_KEY = 'pickupboard_pwa_state_v1';
+  const CUSTOM_LOGO_STORAGE_KEY = 'pickupboard_custom_logo_v1';
   const GA_MEASUREMENT_ID = 'G-YZ4YGHVGPW';
   const FEEDBACK_EMAIL = 'pickupboard@kuczek.de';
-  const PLAY_STORE_URL = 'https://play.google.com/store/apps/details?id=de.kuczek.pickupboard';
+  const MIN_FONT_SIZE_PX = 8;
+  const MAX_FONT_SIZE_PX = 480;
 
   // Exact 1:1 color & config definitions from Android BoardConfig.kt
   const THEMES = {
@@ -108,6 +110,8 @@
     { id: 'HOTEL', titleKey: 'logo_hotel' }
   ];
 
+  const VALID_LOGO_IDS = new Set([...LOGO_TYPES.map((l) => l.id), 'CUSTOM_GALLERY']);
+
   const LOGO_SVGS = {
     TAXI: '<svg class="board-logo-svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M18.92 6.01C18.72 5.42 18.16 5 17.5 5H15V3H9v2H6.5c-.66 0-1.21.42-1.42 1.01L3 12v8c0 .55.45 1 1 1h1c.55 0 1-.45 1-1v-1h12v1c0 .55.45 1 1 1h1c.55 0 1-.45 1-1v-8l-2.08-5.99zM6.5 16c-.83 0-1.5-.67-1.5-1.5S5.67 13 6.5 13s1.5.67 1.5 1.5S7.33 16 6.5 16zm11 0c-.83 0-1.5-.67-1.5-1.5s.67-1.5 1.5-1.5 1.5.67 1.5 1.5-.67 1.5-1.5 1.5zM5 11l1.5-4.5h11L19 11H5z"/></svg>',
     AIRPORT: '<svg class="board-logo-svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 16v-2l-8-5V3.5c0-.83-.67-1.5-1.5-1.5S10 2.67 10 3.5V9l-8 5v2l8-2.5V19l-2 1.5V22l3.5-1 3.5 1v-1.5L13 19v-5.5l8 2.5z"/></svg>',
@@ -120,6 +124,7 @@
     passengerName: '',
     subDetails: '',
     colorTheme: 'AIRPORT_YELLOW',
+    previousColorTheme: 'AIRPORT_YELLOW',
     isNightMode: false,
     fontChoice: 'ROBOTO_BOLD',
     lineMode: 'AUTO',
@@ -131,966 +136,271 @@
     analyticsEnabled: true
   };
 
-  let state = loadState();
-  let isBoardActive = false;
-  let isSettingsOpen = false;
-  let wakeLockSentinel = null;
-  let hintTimeout = null;
-  let toastTimeout = null;
-  let deferredInstallPrompt = null;
-  let lastTouchEndTime = 0;
-  let boardOpenedAtMs = null;
-  let activeBoardName = '';
-  let activeBoardSub = '';
-
-  // Offscreen canvas for exact, ultra-fast text width measurement
-  const measureCanvas = document.createElement('canvas');
-  const measureCtx = measureCanvas.getContext('2d');
-
-  // DOM Elements
-  const el = {
-    metaThemeColor: document.getElementById('meta-theme-color'),
-    inputView: document.getElementById('input-view'),
-    themeBadge: document.getElementById('theme-badge'),
-    themeBadgeLabel: document.getElementById('theme-badge-label'),
-    inputPassenger: document.getElementById('input-passenger'),
-    inputSubDetails: document.getElementById('input-subdetails'),
-    btnClearPassenger: document.getElementById('btn-clear-passenger'),
-    btnClearSubDetails: document.getElementById('btn-clear-subdetails'),
-    mainLineChips: document.getElementById('main-line-chips'),
-    btnShowBoard: document.getElementById('btn-show-board'),
-    historySection: document.getElementById('history-section'),
-    historyList: document.getElementById('history-list'),
-    platformCard: document.getElementById('platform-card'),
-    platformCardText: document.getElementById('platform-card-text'),
-    btnInstallPwa: document.getElementById('btn-install-pwa'),
-    linkPlayStoreCard: document.getElementById('link-play-store-card'),
-    mainFooterVersion: document.getElementById('main-footer-version'),
-    btnOpenSettings: document.getElementById('btn-open-settings'),
-    btnShareLinkTop: document.getElementById('btn-share-link-top'),
-
-    // Board overlay
-    boardView: document.getElementById('board-view'),
-    boardFrame: document.getElementById('board-frame'),
-    boardTop: document.getElementById('board-top'),
-    boardCenter: document.getElementById('board-center'),
-    boardMainText: document.getElementById('board-main-text'),
-    boardBottom: document.getElementById('board-bottom'),
-    boardHintPill: document.getElementById('board-hint-pill'),
-
-    // Settings sheet
-    settingsOverlay: document.getElementById('settings-overlay'),
-    btnCloseSettings: document.getElementById('btn-close-settings'),
-    toggleWakeLock: document.getElementById('toggle-wakelock'),
-    iconWakeLock: document.getElementById('icon-wakelock'),
-    descWakeLock: document.getElementById('desc-wakelock'),
-    toggleNightMode: document.getElementById('toggle-nightmode'),
-    iconNightMode: document.getElementById('icon-nightmode'),
-    descNightMode: document.getElementById('desc-nightmode'),
-    settingsThemeList: document.getElementById('settings-theme-list'),
-    settingsFontChips: document.getElementById('settings-font-chips'),
-    settingsLineChips: document.getElementById('settings-line-chips'),
-    settingsLogoChips: document.getElementById('settings-logo-chips'),
-    inputLogoFile: document.getElementById('input-logo-file'),
-    btnUploadLogo: document.getElementById('btn-upload-logo'),
-    labelUploadLogo: document.getElementById('label-upload-logo'),
-    selectLanguage: document.getElementById('select-language'),
-    btnShareMagicLink: document.getElementById('btn-share-magic-link'),
-    btnShareApp: document.getElementById('btn-share-app'),
-    btnSendFeedback: document.getElementById('btn-send-feedback'),
-    linkPlayStoreSettings: document.getElementById('link-play-store-settings'),
-    toggleAnalytics: document.getElementById('toggle-analytics'),
-    iconAnalytics: document.getElementById('icon-analytics'),
-    descAnalytics: document.getElementById('desc-analytics'),
-    sheetFooterVersion: document.getElementById('sheet-footer-version'),
-
-    toast: document.getElementById('toast')
-  };
-
   /* ========================================================================
-     State & Persistence
+     Pure Helpers (shared with automated Node tests)
      ======================================================================== */
 
-  function loadState() {
-    try {
-      const raw = localStorage.getItem(STORAGE_KEY);
-      if (!raw) return { ...DEFAULT_STATE };
-      const parsed = JSON.parse(raw);
-      return {
-        ...DEFAULT_STATE,
-        ...parsed,
-        colorTheme: THEMES[parsed.colorTheme] ? parsed.colorTheme : DEFAULT_STATE.colorTheme,
-        fontChoice: FONTS[parsed.fontChoice] ? parsed.fontChoice : DEFAULT_STATE.fontChoice,
-        lineMode: LINE_MODES.some((m) => m.id === parsed.lineMode) ? parsed.lineMode : DEFAULT_STATE.lineMode,
-        history: Array.isArray(parsed.history) ? parsed.history.slice(0, 5) : []
-      };
-    } catch {
-      return { ...DEFAULT_STATE };
-    }
+  function isValidLogoDataUrl(value) {
+    return typeof value === 'string' && /^data:image\/(png|jpeg|jpg|webp|gif);base64,/i.test(value);
   }
 
-  function saveState() {
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
-    } catch {
-      // If custom logo exceeds quota, strip logo and retry
-      try {
-        const fallback = { ...state, customLogoDataUrl: null };
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(fallback));
-      } catch {
-        // Ignore storage errors in private browsing
+  function sanitizeLoadedState(parsed, externalLogoDataUrl = null) {
+    if (!parsed || typeof parsed !== 'object') {
+      const safeExternal = isValidLogoDataUrl(externalLogoDataUrl) ? externalLogoDataUrl : null;
+      return { ...DEFAULT_STATE, customLogoDataUrl: safeExternal };
+    }
+    const safeCustomLogo = isValidLogoDataUrl(externalLogoDataUrl)
+      ? externalLogoDataUrl
+      : (isValidLogoDataUrl(parsed.customLogoDataUrl) ? parsed.customLogoDataUrl : null);
+    const rawLogoType = VALID_LOGO_IDS.has(parsed.logoType) ? parsed.logoType : DEFAULT_STATE.logoType;
+    const safeLogoType = rawLogoType === 'CUSTOM_GALLERY' && !safeCustomLogo ? 'NONE' : rawLogoType;
+    const safeHistory = Array.isArray(parsed.history)
+      ? parsed.history.filter((item) => typeof item === 'string' && item.trim().length > 0).slice(0, 5)
+      : [];
+    const safeColorTheme = THEMES[parsed.colorTheme] ? parsed.colorTheme : DEFAULT_STATE.colorTheme;
+    const safePrevTheme =
+      THEMES[parsed.previousColorTheme] && parsed.previousColorTheme !== 'NIGHT_MODE'
+        ? parsed.previousColorTheme
+        : (safeColorTheme !== 'NIGHT_MODE' ? safeColorTheme : DEFAULT_STATE.previousColorTheme);
+
+    return {
+      ...DEFAULT_STATE,
+      passengerName: typeof parsed.passengerName === 'string' ? parsed.passengerName : '',
+      subDetails: typeof parsed.subDetails === 'string' ? parsed.subDetails : '',
+      colorTheme: safeColorTheme,
+      previousColorTheme: safePrevTheme,
+      isNightMode: Boolean(parsed.isNightMode),
+      fontChoice: FONTS[parsed.fontChoice] ? parsed.fontChoice : DEFAULT_STATE.fontChoice,
+      lineMode: LINE_MODES.some((m) => m.id === parsed.lineMode) ? parsed.lineMode : DEFAULT_STATE.lineMode,
+      logoType: safeLogoType,
+      customLogoDataUrl: safeCustomLogo,
+      keepScreenAwake: parsed.keepScreenAwake !== false,
+      history: safeHistory,
+      language: typeof parsed.language === 'string' && parsed.language.length <= 8 ? parsed.language : 'auto',
+      analyticsEnabled: parsed.analyticsEnabled !== false
+    };
+  }
+
+  function applyNightModeToggle(targetState, enabled) {
+    const nextEnabled = Boolean(enabled);
+    targetState.isNightMode = nextEnabled;
+    if (nextEnabled) {
+      if (targetState.colorTheme && targetState.colorTheme !== 'NIGHT_MODE' && THEMES[targetState.colorTheme]) {
+        targetState.previousColorTheme = targetState.colorTheme;
+      }
+      targetState.colorTheme = 'NIGHT_MODE';
+    } else if (targetState.colorTheme === 'NIGHT_MODE') {
+      const restored =
+        THEMES[targetState.previousColorTheme] && targetState.previousColorTheme !== 'NIGHT_MODE'
+          ? targetState.previousColorTheme
+          : DEFAULT_STATE.colorTheme;
+      targetState.colorTheme = restored;
+    }
+    return targetState;
+  }
+
+  function twoLineCandidates(words) {
+    if (words.length < 2) return [];
+    const splitIndices = [];
+    if (words.length <= 10) {
+      for (let i = 1; i < words.length; i++) splitIndices.push(i);
+    } else {
+      const mid = Math.floor((words.length + 1) / 2);
+      for (const idx of [Math.max(1, mid - 1), mid, Math.min(words.length - 1, mid + 1)]) {
+        if (!splitIndices.includes(idx)) splitIndices.push(idx);
       }
     }
+    return [...new Set(splitIndices.map((i) => `${words.slice(0, i).join(' ')}\n${words.slice(i).join(' ')}`))];
   }
 
-  /* ========================================================================
-     Localization (21 Languages synced from Android strings.xml)
-     ======================================================================== */
-
-  function resolveLanguageCode() {
-    const available = window.PICKUP_I18N || {};
-    if (state.language && state.language !== 'auto' && available[state.language]) {
-      return state.language;
+  function threeLineCandidates(words) {
+    if (words.length < 2) return [];
+    if (words.length === 2) return [`${words[0]}\n${words[1]}`];
+    if (words.length <= 8) {
+      const results = [];
+      for (let i = 1; i < words.length - 1; i++) {
+        for (let j = i + 1; j < words.length; j++) {
+          const l1 = words.slice(0, i).join(' ');
+          const l2 = words.slice(i, j).join(' ');
+          const l3 = words.slice(j).join(' ');
+          results.push(`${l1}\n${l2}\n${l3}`);
+        }
+      }
+      return [...new Set(results)];
     }
-    const candidates = navigator.languages && navigator.languages.length
-      ? navigator.languages
-      : [navigator.language || 'en'];
-    for (const lang of candidates) {
-      const base = String(lang).toLowerCase().split(/[-_]/)[0];
-      if (base === 'in' && available.id) return 'id';
-      if (available[base]) return base;
-    }
-    return 'en';
+    // Balanced 3-way split guaranteeing 3 non-empty lines for any words.length >= 3
+    const first = Math.floor((words.length + 2) / 3);
+    const remaining = words.length - first;
+    const second = Math.floor((remaining + 1) / 2);
+    const l1 = words.slice(0, first).join(' ');
+    const l2 = words.slice(first, first + second).join(' ');
+    const l3 = words.slice(first + second).join(' ');
+    return [`${l1}\n${l2}\n${l3}`];
   }
-
-  function t(key) {
-    const code = resolveLanguageCode();
-    const dict = (window.PICKUP_I18N && window.PICKUP_I18N[code]) || {};
-    const en = (window.PICKUP_I18N && window.PICKUP_I18N.en) || {};
-    return dict[key] || en[key] || key;
-  }
-
-  function applyLocalization() {
-    const code = resolveLanguageCode();
-    document.documentElement.lang = code;
-    document.documentElement.dir = code === 'ar' ? 'rtl' : 'ltr';
-    document.title = `${t('app_name')} – PWA`;
-
-    document.querySelectorAll('[data-i18n]').forEach((node) => {
-      const key = node.getAttribute('data-i18n');
-      if (key) node.textContent = t(key);
-    });
-
-    el.inputPassenger.placeholder = t('passenger_placeholder');
-    el.inputSubDetails.placeholder = t('subdetails_placeholder');
-    el.btnOpenSettings.setAttribute('aria-label', t('cd_settings'));
-    el.btnOpenSettings.title = t('cd_settings');
-    el.btnShareLinkTop.setAttribute('aria-label', t('btn_share_magic_link'));
-    el.btnShareLinkTop.title = t('btn_share_magic_link');
-    el.btnClearPassenger.setAttribute('aria-label', t('cd_clear'));
-    el.btnClearSubDetails.setAttribute('aria-label', t('cd_clear'));
-    el.btnCloseSettings.setAttribute('aria-label', t('btn_close'));
-
-    el.mainFooterVersion.textContent = `${t('app_title')} • Version ${APP_VERSION} (PWA)`;
-    el.sheetFooterVersion.textContent = `${t('app_title')} • Version ${APP_VERSION} (PWA)`;
-
-    renderLanguageOptions();
-    renderUI();
-    updatePlatformCard();
-  }
-
-  function renderLanguageOptions() {
-    const langs = window.PICKUP_LANGUAGES || [];
-    el.selectLanguage.innerHTML = '';
-
-    const autoOpt = document.createElement('option');
-    autoOpt.value = 'auto';
-    autoOpt.textContent = t('language_auto');
-    el.selectLanguage.appendChild(autoOpt);
-
-    langs.forEach((lang) => {
-      const opt = document.createElement('option');
-      opt.value = lang.code;
-      opt.textContent = lang.name;
-      el.selectLanguage.appendChild(opt);
-    });
-
-    el.selectLanguage.value = state.language || 'auto';
-  }
-
-  /* ========================================================================
-     1:1 Port of Android AutoSizingText.kt (Binary Search, Zero Mid-Word Break)
-     ======================================================================== */
 
   function getCandidates(words, lineMode) {
     if (!words.length) return [''];
     if (words.length === 1) return [words[0]];
 
     const oneLine = words.join(' ');
-    const mid = Math.floor((words.length + 1) / 2);
-    const twoLines = `${words.slice(0, mid).join(' ')}\n${words.slice(mid).join(' ')}`;
-
-    const makeThreeLines = () => {
-      if (words.length === 2) return `${words[0]}\n${words[1]}`;
-      const chunk = Math.floor((words.length + 2) / 3);
-      const l1 = words.slice(0, chunk).join(' ');
-      const l2 = words.slice(chunk, chunk * 2).join(' ');
-      const l3 = words.slice(chunk * 2).join(' ');
-      return [l1, l2, l3].filter(Boolean).join('\n');
-    };
-
     switch (lineMode) {
       case 'ONE_LINE':
         return [oneLine];
       case 'TWO_LINES':
-        return [twoLines];
+        return twoLineCandidates(words);
       case 'THREE_LINES':
-        return [makeThreeLines()];
+        return threeLineCandidates(words);
       case 'AUTO':
       default: {
-        const list = [oneLine, twoLines];
-        if (words.length >= 3) list.push(makeThreeLines());
-        return list;
+        const list = [oneLine, ...twoLineCandidates(words)];
+        if (words.length >= 3) list.push(...threeLineCandidates(words));
+        return [...new Set(list)];
       }
     }
   }
 
-  function findMaxFontSizePx(candidate, maxWidth, maxHeight, fontFamily, fontWeight) {
-    const lines = candidate.split('\n');
-    const lineHeightFactor = 1.08;
-    // Slight safety margin so wide glyphs / italics never clip at container edges
-    const safeWidth = maxWidth * 0.96;
-    const safeHeight = maxHeight * 0.94;
+  function binarySearchMaxFontSize(minPx, maxPx, fits) {
+    if (maxPx < minPx) return 0;
+    if (!fits(minPx)) return 0;
 
-    let low = 14;
-    let high = Math.min(Math.max(safeHeight, 32), 480);
-    let bestFit = low;
+    let low = minPx;
+    let high = maxPx;
+    let bestFit = minPx;
+    let iterations = 0;
 
-    for (let i = 0; i < 12; i++) {
+    while (high - low > 0.5 && iterations < 16) {
       const mid = (low + high) / 2;
-      measureCtx.font = `${fontWeight} ${mid}px ${fontFamily}`;
-
-      let fitsWidth = true;
-      for (const line of lines) {
-        const metrics = measureCtx.measureText(line);
-        const measuredWidth = Math.max(
-          metrics.width,
-          (metrics.actualBoundingBoxLeft || 0) + (metrics.actualBoundingBoxRight || 0)
-        );
-        if (measuredWidth > safeWidth) {
-          fitsWidth = false;
-          break;
-        }
-      }
-
-      const totalHeight = lines.length * mid * lineHeightFactor;
-      const fitsHeight = totalHeight <= safeHeight;
-
-      if (fitsWidth && fitsHeight) {
+      if (fits(mid)) {
         bestFit = mid;
-        low = mid + 0.5;
+        low = mid;
       } else {
-        high = mid - 0.5;
+        high = mid;
       }
+      iterations++;
     }
-
     return bestFit;
   }
 
-  function fitAutoSizingText(targetEl, containerEl, rawText, fontFamily, fontWeight, lineMode) {
-    const clean = (rawText || '').trim();
-    if (!clean) {
-      targetEl.textContent = '';
-      return;
-    }
-
-    const rect = containerEl.getBoundingClientRect();
-    const maxWidth = rect.width;
-    const maxHeight = rect.height;
-    if (maxWidth <= 0 || maxHeight <= 0) return;
-
-    const words = clean.split(/\s+/).filter(Boolean);
-    const candidates = getCandidates(words, lineMode);
-
-    let winningText = candidates[0];
-    let bestSize = 14;
-
-    for (const cand of candidates) {
-      const size = findMaxFontSizePx(cand, maxWidth, maxHeight, fontFamily, fontWeight);
-      if (size > bestSize) {
-        bestSize = size;
-        winningText = cand;
-      }
-    }
-
-    targetEl.textContent = winningText;
-    targetEl.style.fontFamily = fontFamily;
-    targetEl.style.fontWeight = fontWeight;
-    targetEl.style.fontSize = `${Math.max(14, bestSize)}px`;
-
-    // Final DOM overflow guard (protects against platform font kerning variances)
-    let guard = 0;
-    let currentSize = Math.max(14, bestSize);
-    while (
-      guard < 8 &&
-      currentSize > 14 &&
-      (targetEl.scrollWidth > maxWidth || targetEl.scrollHeight > maxHeight)
-    ) {
-      currentSize *= 0.94;
-      targetEl.style.fontSize = `${currentSize}px`;
-      guard++;
-    }
+  function sanitizeMagicField(value) {
+    const cleaned = String(value || '')
+      .replace(/[\u0000-\u001F\u007F]+/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+    return Array.from(cleaned).slice(0, 200).join('');
   }
 
-  /* ========================================================================
-     UI Rendering
-     ======================================================================== */
-
-  function updateMetaThemeColor() {
-    if (isBoardActive) {
-      el.metaThemeColor.setAttribute('content', THEMES[state.colorTheme].bg);
-    } else {
-      el.metaThemeColor.setAttribute('content', state.isNightMode ? '#1A1B1F' : '#FFD600');
-    }
+  function isAllowedCampaignQueryKey(key) {
+    const k = String(key || '').trim().toLowerCase();
+    return k.startsWith('utm_') ||
+      k === 'gclid' ||
+      k === 'gbraid' ||
+      k === 'wbraid' ||
+      k === 'dclid' ||
+      k === '_gl';
   }
 
-  function renderUI() {
-    document.body.classList.toggle('dark-mode', state.isNightMode);
-    updateMetaThemeColor();
-
-    // Sync inputs
-    if (el.inputPassenger.value !== state.passengerName) {
-      el.inputPassenger.value = state.passengerName;
-    }
-    if (el.inputSubDetails.value !== state.subDetails) {
-      el.inputSubDetails.value = state.subDetails;
-    }
-    el.btnClearPassenger.classList.toggle('hidden', !state.passengerName);
-    el.btnClearSubDetails.classList.toggle('hidden', !state.subDetails);
-
-    // Active Theme Badge
-    const theme = THEMES[state.colorTheme];
-    el.themeBadge.style.backgroundColor = theme.bg;
-    el.themeBadge.style.color = theme.text;
-    const themeLabelFormat = t('theme_label_format');
-    el.themeBadgeLabel.textContent = themeLabelFormat.replace('%1$s', t(theme.titleKey));
-    const badgeAction = el.themeBadge.querySelector('.theme-badge-action');
-    if (badgeAction) badgeAction.style.color = theme.secondary;
-
-    // Main Line Chips
-    renderLineChips(el.mainLineChips);
-
-    // History Chips
-    renderHistory();
-
-    // Settings Sheet controls
-    el.toggleWakeLock.checked = state.keepScreenAwake;
-    el.iconWakeLock.classList.toggle('active', state.keepScreenAwake);
-    el.descWakeLock.textContent = state.keepScreenAwake ? t('wake_lock_on') : t('wake_lock_off');
-
-    el.toggleNightMode.checked = state.isNightMode;
-    el.iconNightMode.classList.toggle('active', state.isNightMode);
-    el.descNightMode.textContent = state.isNightMode ? t('night_mode_on') : t('night_mode_off');
-
-    const analyticsOn = state.analyticsEnabled !== false;
-    el.toggleAnalytics.checked = analyticsOn;
-    el.iconAnalytics.classList.toggle('active', analyticsOn);
-    el.descAnalytics.textContent = analyticsOn ? t('analytics_consent_on') : t('analytics_consent_off');
-
-    renderThemeList();
-    renderFontChips();
-    renderLineChips(el.settingsLineChips);
-    renderLogoChips();
-
-    el.labelUploadLogo.textContent =
-      state.logoType === 'CUSTOM_GALLERY' && state.customLogoDataUrl
-        ? t('btn_custom_logo_change')
-        : t('btn_custom_logo_upload');
-
-    if (isBoardActive) {
-      renderBoardContent();
-    }
-  }
-
-  function renderLineChips(container) {
-    container.innerHTML = '';
-    LINE_MODES.forEach((mode) => {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = `chip${state.lineMode === mode.id ? ' selected' : ''}`;
-      btn.textContent = t(mode.titleKey);
-      btn.addEventListener('click', () => {
-        state.lineMode = mode.id;
-        saveState();
-        renderUI();
-      });
-      container.appendChild(btn);
-    });
-  }
-
-  function renderThemeList() {
-    el.settingsThemeList.innerHTML = '';
-    Object.values(THEMES).forEach((theme) => {
-      const selected = state.colorTheme === theme.id;
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = `theme-item${selected ? ' selected' : ''}`;
-      btn.innerHTML = `
-        <span class="theme-item-left">
-          <span class="theme-swatch" style="background:${theme.bg};color:${theme.text};">Aa</span>
-          <span>
-            <div class="theme-item-title">${escapeHtml(t(theme.titleKey))}</div>
-            <div class="theme-item-desc">${escapeHtml(t(theme.descKey))}</div>
-          </span>
-        </span>
-        ${selected ? '<svg class="theme-check" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 16.17 4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z"/></svg>' : ''}
-      `;
-      btn.addEventListener('click', () => {
-        state.colorTheme = theme.id;
-        saveState();
-        trackEvent('theme_selected', { color_theme: theme.id });
-        renderUI();
-      });
-      el.settingsThemeList.appendChild(btn);
-    });
-  }
-
-  function renderFontChips() {
-    el.settingsFontChips.innerHTML = '';
-    Object.values(FONTS).forEach((font) => {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = `chip${state.fontChoice === font.id ? ' selected' : ''}`;
-      btn.textContent = t(font.titleKey);
-      btn.style.fontFamily = font.family;
-      btn.style.fontWeight = font.weight;
-      btn.addEventListener('click', () => {
-        state.fontChoice = font.id;
-        saveState();
-        renderUI();
-      });
-      el.settingsFontChips.appendChild(btn);
-    });
-  }
-
-  function renderLogoChips() {
-    el.settingsLogoChips.innerHTML = '';
-    LOGO_TYPES.forEach((logo) => {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = `chip${state.logoType === logo.id ? ' selected' : ''}`;
-      btn.textContent = t(logo.titleKey);
-      btn.addEventListener('click', () => {
-        state.logoType = logo.id;
-        saveState();
-        renderUI();
-      });
-      el.settingsLogoChips.appendChild(btn);
-    });
-  }
-
-  function renderHistory() {
-    if (!state.history.length) {
-      el.historySection.classList.add('hidden');
-      el.historyList.innerHTML = '';
-      return;
-    }
-
-    el.historySection.classList.remove('hidden');
-    el.historyList.innerHTML = '';
-
-    state.history.forEach((entry) => {
-      const parts = entry.split('|||');
-      const name = parts[0] || '';
-      const sub = parts[1] || '';
-      const label = sub ? `${name} • ${sub}` : name;
-
-      const wrap = document.createElement('div');
-      wrap.className = 'history-chip';
-
-      const mainBtn = document.createElement('button');
-      mainBtn.type = 'button';
-      mainBtn.className = 'history-chip-main';
-      mainBtn.innerHTML = `
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 3a9 9 0 0 0-9 9H1l3.89 3.89.07.14L9 12H6c0-3.87 3.13-7 7-7s7 3.13 7 7-3.13 7-7 7c-1.93 0-3.68-.79-4.94-2.06l-1.42 1.42A8.954 8.954 0 0 0 13 21a9 9 0 0 0 0-18zm-1 5v5l4.28 2.54.72-1.21-3.5-2.08V8H12z"/></svg>
-        <span class="history-chip-text">${escapeHtml(label)}</span>
-      `;
-      mainBtn.addEventListener('click', () => {
-        state.passengerName = name;
-        state.subDetails = sub;
-        saveState();
-        renderUI();
-      });
-
-      const delBtn = document.createElement('button');
-      delBtn.type = 'button';
-      delBtn.className = 'history-chip-del';
-      delBtn.setAttribute('aria-label', t('cd_clear'));
-      delBtn.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>';
-      delBtn.addEventListener('click', () => {
-        state.history = state.history.filter((item) => item !== entry);
-        saveState();
-        renderUI();
-      });
-
-      wrap.appendChild(mainBtn);
-      wrap.appendChild(delBtn);
-      el.historyList.appendChild(wrap);
-    });
-  }
-
-  /* ========================================================================
-     Fullscreen Board Logic
-     ======================================================================== */
-
-  function saveToHistory(name, sub) {
-    const safeName = name.replace(/\|\|\||;;;/g, ' ').trim();
-    const safeSub = sub.replace(/\|\|\||;;;/g, ' ').trim();
-    if (!safeName) return;
-
-    const filtered = state.history.filter((item) => item.split('|||')[0] !== safeName);
-    const encoded = safeSub ? `${safeName}|||${safeSub}` : safeName;
-    state.history = [encoded, ...filtered].slice(0, 5);
-  }
-
-  function renderBoardContent() {
-    const theme = THEMES[state.colorTheme];
-    const font = FONTS[state.fontChoice];
-
-    const name = state.passengerName.trim();
-    const sub = state.subDetails.trim();
-    const isDemoPreview = !name && !sub;
-
-    const effectiveMainText = name || sub || t('demo_passenger_name');
-    const effectiveSubDetails = name ? sub : '';
-
-    const hasCustomLogo = state.logoType === 'CUSTOM_GALLERY' && !!state.customLogoDataUrl;
-    const hasBuiltInLogo = state.logoType !== 'NONE' && state.logoType !== 'CUSTOM_GALLERY' && !!LOGO_SVGS[state.logoType];
-    const hasAnyLogo = hasCustomLogo || hasBuiltInLogo;
-
-    const bottomText = isDemoPreview
-      ? t('demo_board_hint')
-      : (hasAnyLogo && effectiveSubDetails ? effectiveSubDetails : '');
-
-    // Theme surface
-    el.boardView.style.backgroundColor = theme.bg;
-    el.boardView.classList.toggle('chalkboard', theme.isChalkboard);
-
-    // Top Header
-    el.boardTop.className = 'board-top';
-    el.boardTop.innerHTML = '';
-    el.boardTop.style.color = theme.accent;
-
-    let topSubEl = null;
-    if (hasCustomLogo) {
-      el.boardTop.classList.add('has-custom-logo');
-      const img = document.createElement('img');
-      img.className = 'board-custom-logo';
-      img.src = state.customLogoDataUrl;
-      img.alt = t('logo_custom');
-      el.boardTop.appendChild(img);
-    } else if (hasBuiltInLogo) {
-      el.boardTop.classList.add('has-icon');
-      el.boardTop.innerHTML = LOGO_SVGS[state.logoType];
-    } else if (effectiveSubDetails) {
-      el.boardTop.classList.add('has-sub');
-      topSubEl = document.createElement('div');
-      topSubEl.className = 'auto-text';
-      topSubEl.style.color = theme.secondary;
-      el.boardTop.appendChild(topSubEl);
-    }
-
-    // Bottom Footer
-    el.boardBottom.className = 'board-bottom';
-    el.boardBottom.innerHTML = '';
-    let bottomTextEl = null;
-    if (bottomText) {
-      el.boardBottom.classList.add('has-text');
-      bottomTextEl = document.createElement('div');
-      bottomTextEl.className = 'auto-text';
-      bottomTextEl.style.color = theme.secondary;
-      el.boardBottom.appendChild(bottomTextEl);
-    }
-
-    // Main center text color
-    el.boardMainText.style.color = theme.text;
-
-    // Measure & fit on next animation frame after layout settles
-    requestAnimationFrame(() => {
-      if (!isBoardActive) return;
-      if (topSubEl) {
-        fitAutoSizingText(topSubEl, el.boardTop, effectiveSubDetails, font.family, '600', 'ONE_LINE');
-      }
-      fitAutoSizingText(el.boardMainText, el.boardCenter, effectiveMainText, font.family, font.weight, state.lineMode);
-      if (bottomTextEl) {
-        fitAutoSizingText(bottomTextEl, el.boardBottom, bottomText, font.family, '600', 'ONE_LINE');
-      }
-    });
-
-    return { isDemoPreview };
-  }
-
-  function openBoard(fromPopstate = false, viaMagicLink = false) {
-    if (isSettingsOpen) closeSettings(true);
-
-    const name = state.passengerName.trim();
-    const sub = state.subDetails.trim();
-    if (name) {
-      saveToHistory(name, sub);
-      saveState();
-      renderHistory();
-    }
-
-    const cleanName = name;
-    const cleanSub = sub;
-    const isDemoPreview = !cleanName && !cleanSub;
-    const wordCount = cleanName ? cleanName.split(/\s+/).filter(Boolean).length : 0;
-
-    activeBoardName = cleanName;
-    activeBoardSub = cleanSub;
-    boardOpenedAtMs = Date.now();
-
-    trackEvent('board_shown', {
-      color_theme: state.colorTheme,
-      line_mode: state.lineMode,
-      font_choice: state.fontChoice,
-      logo_type: state.logoType,
-      night_mode: state.isNightMode ? 'on' : 'off',
-      has_sub_details: cleanSub ? 'true' : 'false',
-      word_count: wordCount,
-      is_demo_preview: isDemoPreview ? 'true' : 'false',
-      main_text_type: classifyMainTextType(cleanName, isDemoPreview),
-      main_script: isDemoPreview ? 'none' : classifyScript(cleanName || cleanSub),
-      main_length_bucket: classifyLengthBucket(cleanName),
-      sub_text_type: classifySubTextType(cleanSub),
-      sub_length_bucket: classifyLengthBucket(cleanSub),
-      display_mode: isStandalonePwa() ? 'standalone' : 'browser',
-      via_magic_link: viaMagicLink ? 'true' : 'false'
-    });
-    trackScreenView('BoardScreen');
-
-    // Dismiss mobile virtual keyboard
-    if (document.activeElement && typeof document.activeElement.blur === 'function') {
-      document.activeElement.blur();
-    }
-
-    isBoardActive = true;
-    document.body.classList.add('board-open');
-    el.boardView.classList.remove('hidden');
-    updateMetaThemeColor();
-
-    if (!fromPopstate) {
-      try {
-        history.pushState({ pickupBoard: 'board' }, '');
-      } catch {
-        // Ignore history restrictions
-      }
-    }
-
-    renderBoardContent();
-
-    // Request Screen Wake Lock (keeps iPhone/iPad/Android screen on)
-    if (state.keepScreenAwake) {
-      acquireWakeLock();
-    }
-
-    // Request native fullscreen where supported (Android Chrome / Desktop)
-    requestBrowserFullscreen();
-
-    // Show temporary "Double-tap to close" pill unless in demo preview (where bottom text instructs double-tap)
-    clearTimeout(hintTimeout);
-    if (!isDemoPreview) {
-      el.boardHintPill.classList.add('visible');
-      hintTimeout = setTimeout(() => {
-        el.boardHintPill.classList.remove('visible');
-      }, 2800);
-    } else {
-      el.boardHintPill.classList.remove('visible');
-    }
-  }
-
-  function flushBoardClosed(closeReason) {
-    if (boardOpenedAtMs === null) return;
-    const durationSeconds = Math.max(0, Math.floor((Date.now() - boardOpenedAtMs) / 1000));
-    boardOpenedAtMs = null;
-
-    const cleanName = activeBoardName.trim();
-    const cleanSub = activeBoardSub.trim();
-    const isDemoPreview = !cleanName && !cleanSub;
-
-    trackEvent('board_closed', {
-      duration_seconds: durationSeconds,
-      duration_bucket: classifyDurationBucket(durationSeconds),
-      close_reason: closeReason,
-      is_demo_preview: isDemoPreview ? 'true' : 'false',
-      color_theme: state.colorTheme,
-      line_mode: state.lineMode,
-      has_sub_details: cleanSub ? 'true' : 'false',
-      main_text_type: classifyMainTextType(cleanName, isDemoPreview),
-      sub_text_type: classifySubTextType(cleanSub)
-    });
-  }
-
-  function closeBoard(fromPopstate = false) {
-    if (!isBoardActive) return;
-    flushBoardClosed('user_close');
-    isBoardActive = false;
-    clearTimeout(hintTimeout);
-
-    el.boardHintPill.classList.remove('visible');
-    el.boardView.classList.add('hidden');
-    document.body.classList.remove('board-open');
-    updateMetaThemeColor();
-
-    releaseWakeLock();
-    exitBrowserFullscreen();
-    trackScreenView('InputScreen');
-
-    if (!fromPopstate && history.state && history.state.pickupBoard === 'board') {
-      try {
-        history.back();
-      } catch {
-        // Ignore
-      }
-    }
-  }
-
-  /* ========================================================================
-     Wake Lock & Fullscreen APIs
-     ======================================================================== */
-
-  async function acquireWakeLock() {
-    if (!('wakeLock' in navigator)) return;
+  function sanitizeSearchParams(searchString) {
+    if (!searchString) return '';
     try {
-      if (wakeLockSentinel) return;
-      wakeLockSentinel = await navigator.wakeLock.request('screen');
-      wakeLockSentinel.addEventListener('release', () => {
-        wakeLockSentinel = null;
-      });
-    } catch {
-      // Silently ignore if low-battery mode or platform restricts wake lock
-    }
-  }
-
-  async function releaseWakeLock() {
-    if (!wakeLockSentinel) return;
-    try {
-      await wakeLockSentinel.release();
-    } catch {
-      // Ignore
-    } finally {
-      wakeLockSentinel = null;
-    }
-  }
-
-  function requestBrowserFullscreen() {
-    const docEl = document.documentElement;
-    const req = docEl.requestFullscreen || docEl.webkitRequestFullscreen;
-    if (typeof req === 'function' && !document.fullscreenElement && !document.webkitFullscreenElement) {
-      try {
-        const res = req.call(docEl);
-        if (res && typeof res.catch === 'function') res.catch(() => {});
-      } catch {
-        // iOS Safari does not support Fullscreen API on iPhone; standalone PWA already runs fullscreen
-      }
-    }
-  }
-
-  function exitBrowserFullscreen() {
-    const exit = document.exitFullscreen || document.webkitExitFullscreen;
-    if (typeof exit === 'function' && (document.fullscreenElement || document.webkitFullscreenElement)) {
-      try {
-        const res = exit.call(document);
-        if (res && typeof res.catch === 'function') res.catch(() => {});
-      } catch {
-        // Ignore
-      }
-    }
-  }
-
-  /* ========================================================================
-     Settings Bottom Sheet
-     ======================================================================== */
-
-  function openSettings() {
-    isSettingsOpen = true;
-    el.settingsOverlay.classList.add('open');
-    el.settingsOverlay.setAttribute('aria-hidden', 'false');
-    trackScreenView('SettingsSheet');
-    try {
-      history.pushState({ pickupBoard: 'settings' }, '');
-    } catch {
-      // Ignore
-    }
-  }
-
-  function closeSettings(fromPopstate = false) {
-    if (!isSettingsOpen) return;
-    isSettingsOpen = false;
-    el.settingsOverlay.classList.remove('open');
-    el.settingsOverlay.setAttribute('aria-hidden', 'true');
-    if (!fromPopstate && history.state && history.state.pickupBoard === 'settings') {
-      try {
-        history.back();
-      } catch {
-        // Ignore
-      }
-    }
-  }
-
-  /* ========================================================================
-     Custom Company Logo Upload (Canvas downscaled to max 512px)
-     ======================================================================== */
-
-  function handleLogoFileUpload(file) {
-    if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      const img = new Image();
-      img.onload = () => {
-        const maxDim = 512;
-        let w = img.naturalWidth || img.width;
-        let h = img.naturalHeight || img.height;
-        if (w > maxDim || h > maxDim) {
-          const scale = Math.min(maxDim / w, maxDim / h);
-          w = Math.max(1, Math.round(w * scale));
-          h = Math.max(1, Math.round(h * scale));
+      const params = new URLSearchParams(searchString);
+      const allowed = new URLSearchParams();
+      params.forEach((val, key) => {
+        if (isAllowedCampaignQueryKey(key)) {
+          allowed.append(key, val);
         }
-        const canvas = document.createElement('canvas');
-        canvas.width = w;
-        canvas.height = h;
-        const ctx = canvas.getContext('2d');
-        ctx.drawImage(img, 0, 0, w, h);
-        const dataUrl = canvas.toDataURL('image/png');
-        state.customLogoDataUrl = dataUrl;
-        state.logoType = 'CUSTOM_GALLERY';
-        saveState();
-        renderUI();
-        showToast(t('logo_saved'));
-      };
-      img.src = reader.result;
-    };
-    reader.readAsDataURL(file);
+      });
+      const qs = allowed.toString();
+      return qs ? `?${qs}` : '';
+    } catch {
+      return '';
+    }
   }
 
-  /* ========================================================================
-     Magic Board Links & Sharing
-     ======================================================================== */
-
-  function buildMagicBoardUrl() {
-    const url = new URL(window.location.href.split('?')[0]);
-    const name = state.passengerName.trim() || t('demo_passenger_name');
-    const sub = state.subDetails.trim();
-    url.searchParams.set('name', name);
-    if (sub) url.searchParams.set('sub', sub);
-    if (state.colorTheme !== 'AIRPORT_YELLOW') {
-      url.searchParams.set('theme', THEMES[state.colorTheme].slug);
+  function migrateLegacyLogoStorage(storage, rawStateString, sanitizedState) {
+    if (!sanitizedState || !sanitizedState.customLogoDataUrl) {
+      return { migrated: true, fallbackEmbedded: false };
     }
-    const lineObj = LINE_MODES.find((m) => m.id === state.lineMode);
-    if (lineObj && lineObj.slug !== 'auto') {
-      url.searchParams.set('lines', lineObj.slug);
-    }
-    url.searchParams.set('show', '1');
-    return url.toString();
-  }
-
-  async function shareTextOrCopy(title, text, url, copiedToast) {
-    if (navigator.share) {
+    const logoData = sanitizedState.customLogoDataUrl;
+    const stateWithoutLogoJson = JSON.stringify({ ...sanitizedState, customLogoDataUrl: null });
+    // Fast path: write separate logo key directly, then shrink main state
+    try {
+      storage.setItem(CUSTOM_LOGO_STORAGE_KEY, logoData);
       try {
-        await navigator.share({ title, text, url });
-        return;
-      } catch (err) {
-        if (err && err.name === 'AbortError') return;
+        storage.setItem(STORAGE_KEY, stateWithoutLogoJson);
+      } catch {
+        // Harmless: separate logo key is already persisted
+      }
+      return { migrated: true, fallbackEmbedded: false };
+    } catch {
+      // Tight-quota path: free embedded copy first, write separate key, roll back on failure
+      try {
+        storage.setItem(STORAGE_KEY, stateWithoutLogoJson);
+        storage.setItem(CUSTOM_LOGO_STORAGE_KEY, logoData);
+        return { migrated: true, fallbackEmbedded: false };
+      } catch {
+        if (typeof rawStateString === 'string') {
+          try {
+            storage.setItem(STORAGE_KEY, rawStateString);
+          } catch {
+            // Ignore rollback failure
+          }
+        }
+        return { migrated: false, fallbackEmbedded: true };
       }
     }
-    const payload = url ? `${text ? text + ' ' : ''}${url}` : text;
-    try {
-      await navigator.clipboard.writeText(payload);
-      showToast(copiedToast);
-    } catch {
-      window.prompt(title, payload);
-    }
   }
 
-  function applyUrlParameters() {
-    const params = new URLSearchParams(window.location.search);
-    if (!params.toString()) return false;
+  function applyUrlParametersFromHash(hashString, targetState) {
+    const rawHash = String(hashString || '').replace(/^#/, '');
+    if (!rawHash) return { applied: false, shouldShow: false, boardOverrides: null };
 
-    const name = params.get('name') || params.get('passenger');
-    const sub = params.get('sub') || params.get('flight') || params.get('company');
+    const params = new URLSearchParams(rawHash);
+    if (!params.toString()) return { applied: false, shouldShow: false, boardOverrides: null };
+
+    const hasNameParam = params.has('name') || params.has('passenger');
+    const hasSubParam = params.has('sub') || params.has('flight') || params.has('company');
+    const nameVal = params.has('name') ? params.get('name') : params.get('passenger');
+    const subVal = params.has('sub')
+      ? params.get('sub')
+      : params.has('flight')
+        ? params.get('flight')
+        : params.get('company');
+
     const themeSlug = (params.get('theme') || '').toLowerCase();
     const linesSlug = (params.get('lines') || '').toLowerCase();
     const shouldShow = params.get('show') === '1' || params.get('board') === '1';
 
-    if (name !== null) state.passengerName = name;
-    if (sub !== null) state.subDetails = sub;
+    // When a Magic Link supplies passenger or sub-details, reset the omitted counterpart
+    // so stale details from a previous passenger never bleed onto the new board.
+    if (hasNameParam || hasSubParam) {
+      targetState.passengerName = hasNameParam ? sanitizeMagicField(nameVal) : '';
+      targetState.subDetails = hasSubParam ? sanitizeMagicField(subVal) : '';
+    }
 
+    // Theme & line mode from Magic Links apply only as temporary overrides for this board
+    // so the driver's persisted default theme/layout stays intact.
+    let overrideTheme = null;
     if (themeSlug) {
       const matchedTheme = Object.values(THEMES).find(
         (item) => item.slug === themeSlug || item.id.toLowerCase() === themeSlug
       );
-      if (matchedTheme) state.colorTheme = matchedTheme.id;
+      if (matchedTheme) overrideTheme = matchedTheme.id;
     }
 
+    let overrideLines = null;
     if (linesSlug) {
       const matchedLine = LINE_MODES.find(
         (m) => m.slug === linesSlug || m.id.toLowerCase() === linesSlug
       );
-      if (matchedLine) state.lineMode = matchedLine.id;
+      if (matchedLine) overrideLines = matchedLine.id;
     }
 
-    saveState();
-    return shouldShow;
+    const boardOverrides = (overrideTheme || overrideLines)
+      ? { colorTheme: overrideTheme, lineMode: overrideLines }
+      : null;
+
+    return { applied: true, shouldShow, boardOverrides };
   }
-
-  /* ========================================================================
-     Platform Detection (iOS Safari Install Tip / PWA Install / Android Play)
-     ======================================================================== */
-
-  function isStandalonePwa() {
-    return (
-      window.matchMedia('(display-mode: standalone)').matches ||
-      window.matchMedia('(display-mode: fullscreen)').matches ||
-      window.navigator.standalone === true
-    );
-  }
-
-  function updatePlatformCard() {
-    const ua = navigator.userAgent || '';
-    const isIOS = /iPad|iPhone|iPod/.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
-    const isAndroid = /Android/i.test(ua);
-    const standalone = isStandalonePwa();
-
-    el.btnInstallPwa.classList.add('hidden');
-    el.linkPlayStoreCard.classList.add('hidden');
-
-    if (deferredInstallPrompt && !standalone) {
-      el.platformCard.classList.remove('hidden');
-      el.platformCardText.textContent = isAndroid ? t('android_play_hint') : t('app_name');
-      el.btnInstallPwa.classList.remove('hidden');
-      if (isAndroid) el.linkPlayStoreCard.classList.remove('hidden');
-      return;
-    }
-
-    if (isIOS && !standalone) {
-      el.platformCard.classList.remove('hidden');
-      el.platformCardText.textContent = t('ios_install_hint');
-      return;
-    }
-
-    if (isAndroid && !standalone) {
-      el.platformCard.classList.remove('hidden');
-      el.platformCardText.textContent = t('android_play_hint');
-      el.linkPlayStoreCard.classList.remove('hidden');
-      return;
-    }
-
-    el.platformCard.classList.add('hidden');
-  }
-
-  /* ========================================================================
-     Google Analytics 4 & Consent Mode v2 (G-YZ4YGHVGPW)
-     ======================================================================== */
 
   const TITLE_PREFIX_REGEX = /^(mr|mrs|ms|miss|dr|prof|herr|frau|sir|lady|mme|monsieur|madame|sig|sr|sra)\.?(\s|$)/i;
   const COMPANY_LIKE_REGEX = /\b(gmbh|ag|kg|ltd|llc|inc|corp|co|sarl|sas|spa|bv|nv|hotel|resort|vip|taxi|transfer|shuttle|limousine|limo|chauffeur|group|bank|airlines|airport|tours|travel|events)\b/i;
@@ -1158,13 +468,1369 @@
 
   function classifySubTextType(subText) {
     if (!subText) return 'none';
-    if (FLIGHT_NUMBER_REGEX.test(subText)) return 'flight_number';
-    if (TIME_OR_GATE_REGEX.test(subText)) return 'time_or_gate';
+    const hasTimeOrGate = TIME_OR_GATE_REGEX.test(subText);
+    const withoutTimeOrGate = hasTimeOrGate
+      ? subText.replace(new RegExp(TIME_OR_GATE_REGEX.source, 'gi'), ' ')
+      : subText;
+    if (FLIGHT_NUMBER_REGEX.test(withoutTimeOrGate)) return 'flight_number';
+    if (hasTimeOrGate) return 'time_or_gate';
     return 'text_note';
   }
 
+  // Export pure functions for automated Node tests (no-op in browser)
+  if (typeof module !== 'undefined' && module.exports) {
+    module.exports = {
+      APP_VERSION,
+      STORAGE_KEY,
+      CUSTOM_LOGO_STORAGE_KEY,
+      DEFAULT_STATE,
+      THEMES,
+      LINE_MODES,
+      sanitizeLoadedState,
+      sanitizeMagicField,
+      sanitizeSearchParams,
+      migrateLegacyLogoStorage,
+      applyNightModeToggle,
+      getCandidates,
+      binarySearchMaxFontSize,
+      applyUrlParametersFromHash,
+      classifyLengthBucket,
+      classifyDurationBucket,
+      classifyMainTextType,
+      classifyScript,
+      classifySubTextType
+    };
+  }
+
+  if (typeof document === 'undefined') {
+    return;
+  }
+
+  /* ========================================================================
+     Browser Runtime State & DOM Bindings
+     ======================================================================== */
+
+  let legacyLogoEmbeddedFallback = false;
+  let state = loadState();
+  let isBoardActive = false;
+  let isSettingsOpen = false;
+  let wakeLockSentinel = null;
+  let hintTimeout = null;
+  let toastTimeout = null;
+  let deferredInstallPrompt = null;
+  let lastTouchEndTime = 0;
+  let lastTapX = 0;
+  let lastTapY = 0;
+  let touchStartX = 0;
+  let touchStartY = 0;
+  let touchMovedTooFar = false;
+  let boardOpenedAtMs = null;
+  let activeBoardName = '';
+  let activeBoardSub = '';
+  let currentBoardRender = null;
+  let pendingHistoryBackCount = 0;
+  let boardHistoryDepth = 0;
+  let activeBoardOverrides = null;
+  let pendingMagicOverrides = null;
+  let textSaveTimer = null;
+  let lastFocusedBeforeBoard = null;
+  let lastFocusedBeforeSettings = null;
+  let lastSyncedUserPropsJson = '';
+
+  // Offscreen canvas for exact, ultra-fast text width measurement
+  const measureCanvas = document.createElement('canvas');
+  const measureCtx = measureCanvas.getContext('2d');
+
+  // DOM Elements
+  const el = {
+    metaThemeColor: document.getElementById('meta-theme-color'),
+    inputView: document.getElementById('input-view'),
+    themeBadge: document.getElementById('theme-badge'),
+    themeBadgeLabel: document.getElementById('theme-badge-label'),
+    inputPassenger: document.getElementById('input-passenger'),
+    inputSubDetails: document.getElementById('input-subdetails'),
+    btnClearPassenger: document.getElementById('btn-clear-passenger'),
+    btnClearSubDetails: document.getElementById('btn-clear-subdetails'),
+    mainLineChips: document.getElementById('main-line-chips'),
+    btnShowBoard: document.getElementById('btn-show-board'),
+    historySection: document.getElementById('history-section'),
+    historyList: document.getElementById('history-list'),
+    platformCard: document.getElementById('platform-card'),
+    platformCardText: document.getElementById('platform-card-text'),
+    btnInstallPwa: document.getElementById('btn-install-pwa'),
+    linkPlayStoreCard: document.getElementById('link-play-store-card'),
+    mainFooterVersion: document.getElementById('main-footer-version'),
+    btnOpenSettings: document.getElementById('btn-open-settings'),
+    btnShareLinkTop: document.getElementById('btn-share-link-top'),
+
+    // Board overlay
+    boardView: document.getElementById('board-view'),
+    btnBoardCloseA11y: document.getElementById('btn-board-close-a11y'),
+    boardFrame: document.getElementById('board-frame'),
+    boardTop: document.getElementById('board-top'),
+    boardCenter: document.getElementById('board-center'),
+    boardMainText: document.getElementById('board-main-text'),
+    boardBottom: document.getElementById('board-bottom'),
+    boardHintPill: document.getElementById('board-hint-pill'),
+
+    // Settings sheet
+    settingsOverlay: document.getElementById('settings-overlay'),
+    btnCloseSettings: document.getElementById('btn-close-settings'),
+    toggleWakeLock: document.getElementById('toggle-wakelock'),
+    iconWakeLock: document.getElementById('icon-wakelock'),
+    descWakeLock: document.getElementById('desc-wakelock'),
+    toggleNightMode: document.getElementById('toggle-nightmode'),
+    iconNightMode: document.getElementById('icon-nightmode'),
+    descNightMode: document.getElementById('desc-nightmode'),
+    settingsThemeList: document.getElementById('settings-theme-list'),
+    settingsFontChips: document.getElementById('settings-font-chips'),
+    settingsLineChips: document.getElementById('settings-line-chips'),
+    settingsLogoChips: document.getElementById('settings-logo-chips'),
+    inputLogoFile: document.getElementById('input-logo-file'),
+    btnUploadLogo: document.getElementById('btn-upload-logo'),
+    labelUploadLogo: document.getElementById('label-upload-logo'),
+    selectLanguage: document.getElementById('select-language'),
+    btnShareMagicLink: document.getElementById('btn-share-magic-link'),
+    btnShareApp: document.getElementById('btn-share-app'),
+    btnSendFeedback: document.getElementById('btn-send-feedback'),
+    linkPlayStoreSettings: document.getElementById('link-play-store-settings'),
+    toggleAnalytics: document.getElementById('toggle-analytics'),
+    iconAnalytics: document.getElementById('icon-analytics'),
+    descAnalytics: document.getElementById('desc-analytics'),
+    sheetFooterVersion: document.getElementById('sheet-footer-version'),
+
+    toast: document.getElementById('toast')
+  };
+
+  /* ========================================================================
+     State & Persistence (custom logo stored separately from keystroke state)
+     ======================================================================== */
+
+  function loadState() {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY);
+      const storedLogo = localStorage.getItem(CUSTOM_LOGO_STORAGE_KEY);
+      if (!raw) {
+        return sanitizeLoadedState(null, storedLogo);
+      }
+      const parsed = JSON.parse(raw);
+      const sanitized = sanitizeLoadedState(parsed, storedLogo);
+
+      // One-time safe migration: move legacy embedded customLogoDataUrl out of main state JSON
+      // without ever losing the logo under tight storage quotas (free -> write -> rollback).
+      if (!storedLogo && sanitized.customLogoDataUrl) {
+        const migration = migrateLegacyLogoStorage(localStorage, raw, sanitized);
+        legacyLogoEmbeddedFallback = migration.fallbackEmbedded;
+      }
+      return sanitized;
+    } catch {
+      return { ...DEFAULT_STATE };
+    }
+  }
+
+  function saveState() {
+    if (textSaveTimer !== null) {
+      clearTimeout(textSaveTimer);
+      textSaveTimer = null;
+    }
+    try {
+      // If a prior legacy logo migration failed under quota pressure, try writing ONLY the
+      // separate key first without touching STORAGE_KEY; if it still fails, keep it embedded.
+      if (legacyLogoEmbeddedFallback && state.customLogoDataUrl) {
+        let migratedNow = false;
+        try {
+          localStorage.setItem(CUSTOM_LOGO_STORAGE_KEY, state.customLogoDataUrl);
+          migratedNow = true;
+        } catch {
+          migratedNow = false;
+        }
+        if (migratedNow) {
+          legacyLogoEmbeddedFallback = false;
+        } else {
+          localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+          return { ok: true };
+        }
+      }
+      // Never serialize the potentially ~800 KB custom logo on every keystroke/setting update
+      const stateWithoutLogo = { ...state, customLogoDataUrl: null };
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(stateWithoutLogo));
+      return { ok: true };
+    } catch {
+      // Ignore storage errors in private browsing
+      return { ok: false };
+    }
+  }
+
+  function scheduleTextSave() {
+    if (textSaveTimer !== null) {
+      clearTimeout(textSaveTimer);
+    }
+    textSaveTimer = setTimeout(() => {
+      textSaveTimer = null;
+      saveState();
+    }, 250);
+  }
+
+  function flushPendingTextSave() {
+    if (textSaveTimer !== null) {
+      saveState();
+    }
+  }
+
+  function saveCustomLogo(dataUrl) {
+    try {
+      if (!dataUrl) {
+        localStorage.removeItem(CUSTOM_LOGO_STORAGE_KEY);
+      } else {
+        localStorage.setItem(CUSTOM_LOGO_STORAGE_KEY, dataUrl);
+      }
+      return { ok: true };
+    } catch {
+      return { ok: false };
+    }
+  }
+
+  function getEffectiveBoardThemeId() {
+    const override = activeBoardOverrides && activeBoardOverrides.colorTheme;
+    return override && THEMES[override] ? override : state.colorTheme;
+  }
+
+  function getEffectiveBoardLineMode() {
+    const override = activeBoardOverrides && activeBoardOverrides.lineMode;
+    return override && LINE_MODES.some((m) => m.id === override) ? override : state.lineMode;
+  }
+
+  /* ========================================================================
+     Localization (21 Languages synced from Android strings.xml)
+     ======================================================================== */
+
+  function resolveLanguageCode() {
+    const available = window.PICKUP_I18N || {};
+    if (state.language && state.language !== 'auto' && available[state.language]) {
+      return state.language;
+    }
+    const candidates = navigator.languages && navigator.languages.length
+      ? navigator.languages
+      : [navigator.language || 'en'];
+    for (const lang of candidates) {
+      const base = String(lang).toLowerCase().split(/[-_]/)[0];
+      if (base === 'in' && available.id) return 'id';
+      if (available[base]) return base;
+    }
+    return 'en';
+  }
+
+  function t(key) {
+    const code = resolveLanguageCode();
+    const dict = (window.PICKUP_I18N && window.PICKUP_I18N[code]) || {};
+    const en = (window.PICKUP_I18N && window.PICKUP_I18N.en) || {};
+    return dict[key] || en[key] || key;
+  }
+
+  function applyLocalization() {
+    const code = resolveLanguageCode();
+    const langMeta = (window.PICKUP_LANGUAGES || []).find((l) => l.code === code);
+    document.documentElement.lang = code;
+    document.documentElement.dir = langMeta && langMeta.rtl ? 'rtl' : 'ltr';
+    document.title = `${t('app_name')} – PWA`;
+
+    document.querySelectorAll('[data-i18n]').forEach((node) => {
+      const key = node.getAttribute('data-i18n');
+      if (key) node.textContent = t(key);
+    });
+
+    el.inputPassenger.placeholder = t('passenger_placeholder');
+    el.inputSubDetails.placeholder = t('subdetails_placeholder');
+    el.btnOpenSettings.setAttribute('aria-label', t('cd_settings'));
+    el.btnOpenSettings.title = t('cd_settings');
+    el.btnShareLinkTop.setAttribute('aria-label', t('btn_share_magic_link'));
+    el.btnShareLinkTop.title = t('btn_share_magic_link');
+    el.btnClearPassenger.setAttribute('aria-label', t('cd_clear'));
+    el.btnClearSubDetails.setAttribute('aria-label', t('cd_clear'));
+    el.btnCloseSettings.setAttribute('aria-label', t('btn_close'));
+    if (el.btnBoardCloseA11y) {
+      el.btnBoardCloseA11y.textContent = t('btn_close');
+    }
+
+    el.mainFooterVersion.textContent = `${t('app_title')} • v${APP_VERSION} (PWA)`;
+    el.sheetFooterVersion.textContent = `${t('app_title')} • v${APP_VERSION} (PWA)`;
+
+    renderLanguageOptions();
+    renderUI();
+    updatePlatformCard();
+  }
+
+  function renderLanguageOptions() {
+    const langs = window.PICKUP_LANGUAGES || [];
+    el.selectLanguage.innerHTML = '';
+
+    const autoOpt = document.createElement('option');
+    autoOpt.value = 'auto';
+    autoOpt.textContent = t('language_auto');
+    el.selectLanguage.appendChild(autoOpt);
+
+    langs.forEach((lang) => {
+      const opt = document.createElement('option');
+      opt.value = lang.code;
+      opt.textContent = lang.name;
+      el.selectLanguage.appendChild(opt);
+    });
+
+    el.selectLanguage.value = state.language || 'auto';
+  }
+
+  /* ========================================================================
+     1:1 Port of Android AutoSizingText.kt (Binary Search, Zero Mid-Word Break)
+     ======================================================================== */
+
+  function findMaxFontSizePx(candidate, maxWidth, maxHeight, fontFamily, fontWeight) {
+    const lines = candidate.split('\n');
+    const lineHeightFactor = 1.08;
+    // Slight safety margin so wide glyphs / italics never clip at container edges
+    const safeWidth = maxWidth * 0.96;
+    const safeHeight = maxHeight * 0.94;
+    const upperBound = Math.min(Math.max(safeHeight, MIN_FONT_SIZE_PX), MAX_FONT_SIZE_PX);
+
+    return binarySearchMaxFontSize(MIN_FONT_SIZE_PX, upperBound, (mid) => {
+      measureCtx.font = `${fontWeight} ${mid}px ${fontFamily}`;
+
+      for (const line of lines) {
+        const metrics = measureCtx.measureText(line);
+        const measuredWidth = Math.max(
+          metrics.width,
+          (metrics.actualBoundingBoxLeft || 0) + (metrics.actualBoundingBoxRight || 0)
+        );
+        if (measuredWidth > safeWidth) return false;
+      }
+
+      const totalHeight = lines.length * mid * lineHeightFactor;
+      return totalHeight <= safeHeight;
+    });
+  }
+
+  function fitAutoSizingText(targetEl, containerEl, rawText, fontFamily, fontWeight, lineMode) {
+    const clean = (rawText || '').trim();
+    if (!clean) {
+      targetEl.textContent = '';
+      return;
+    }
+
+    const rect = containerEl.getBoundingClientRect();
+    const maxWidth = rect.width;
+    const maxHeight = rect.height;
+    if (maxWidth <= 0 || maxHeight <= 0) return;
+
+    const words = clean.split(/\s+/).filter(Boolean);
+    const candidates = getCandidates(words, lineMode);
+
+    let winningText = candidates[0];
+    let bestSize = 0;
+
+    for (const cand of candidates) {
+      const size = findMaxFontSizePx(cand, maxWidth, maxHeight, fontFamily, fontWeight);
+      if (size > bestSize) {
+        bestSize = size;
+        winningText = cand;
+      }
+    }
+
+    // If no candidate fit even at MIN_FONT_SIZE_PX, pick the multi-line split with shortest max line
+    if (bestSize === 0 && candidates.length > 1) {
+      let shortestMaxLen = Infinity;
+      for (const cand of candidates) {
+        const maxLen = Math.max(...cand.split('\n').map((l) => l.length));
+        if (maxLen < shortestMaxLen) {
+          shortestMaxLen = maxLen;
+          winningText = cand;
+        }
+      }
+    }
+
+    let currentSize = Math.max(MIN_FONT_SIZE_PX, bestSize);
+    targetEl.textContent = winningText;
+    targetEl.style.fontFamily = fontFamily;
+    targetEl.style.fontWeight = fontWeight;
+    targetEl.style.fontSize = `${currentSize}px`;
+
+    // Final DOM overflow guard (protects against platform font kerning variances)
+    let guard = 0;
+    while (
+      guard < 12 &&
+      currentSize > MIN_FONT_SIZE_PX &&
+      (targetEl.scrollWidth > maxWidth || targetEl.scrollHeight > maxHeight)
+    ) {
+      currentSize = Math.max(MIN_FONT_SIZE_PX, currentSize * 0.94);
+      targetEl.style.fontSize = `${currentSize}px`;
+      guard++;
+    }
+  }
+
+  /* ========================================================================
+     UI Rendering
+     ======================================================================== */
+
+  function updateMetaThemeColor() {
+    if (isBoardActive) {
+      el.metaThemeColor.setAttribute('content', THEMES[getEffectiveBoardThemeId()].bg);
+    } else {
+      el.metaThemeColor.setAttribute('content', state.isNightMode ? '#1A1B1F' : '#FFD600');
+    }
+  }
+
+  function renderUI() {
+    document.body.classList.toggle('dark-mode', state.isNightMode);
+    updateMetaThemeColor();
+
+    // Sync inputs
+    if (el.inputPassenger.value !== state.passengerName) {
+      el.inputPassenger.value = state.passengerName;
+    }
+    if (el.inputSubDetails.value !== state.subDetails) {
+      el.inputSubDetails.value = state.subDetails;
+    }
+    el.btnClearPassenger.classList.toggle('hidden', !state.passengerName);
+    el.btnClearSubDetails.classList.toggle('hidden', !state.subDetails);
+
+    // Active Theme Badge
+    const theme = THEMES[state.colorTheme];
+    el.themeBadge.style.backgroundColor = theme.bg;
+    el.themeBadge.style.color = theme.text;
+    const themeLabelFormat = t('theme_label_format');
+    el.themeBadgeLabel.textContent = themeLabelFormat.replace('%1$s', t(theme.titleKey));
+    const badgeAction = el.themeBadge.querySelector('.theme-badge-action');
+    if (badgeAction) badgeAction.style.color = theme.secondary;
+
+    // Main Line Chips
+    renderLineChips(el.mainLineChips);
+
+    // History Chips
+    renderHistory();
+
+    // Settings Sheet controls
+    el.toggleWakeLock.checked = state.keepScreenAwake;
+    el.iconWakeLock.classList.toggle('active', state.keepScreenAwake);
+    el.descWakeLock.textContent = state.keepScreenAwake ? t('wake_lock_on') : t('wake_lock_off');
+
+    el.toggleNightMode.checked = state.isNightMode;
+    el.iconNightMode.classList.toggle('active', state.isNightMode);
+    el.descNightMode.textContent = state.isNightMode ? t('night_mode_on') : t('night_mode_off');
+
+    const analyticsOn = state.analyticsEnabled !== false;
+    el.toggleAnalytics.checked = analyticsOn;
+    el.iconAnalytics.classList.toggle('active', analyticsOn);
+    el.descAnalytics.textContent = analyticsOn ? t('analytics_consent_on') : t('analytics_consent_off');
+
+    renderThemeList();
+    renderFontChips();
+    renderLineChips(el.settingsLineChips);
+    renderLogoChips();
+
+    el.labelUploadLogo.textContent =
+      state.logoType === 'CUSTOM_GALLERY' && state.customLogoDataUrl
+        ? t('btn_custom_logo_change')
+        : t('btn_custom_logo_upload');
+
+    if (isBoardActive) {
+      renderBoardContent();
+    }
+    syncWebUserProperties();
+  }
+
+  function renderLineChips(container) {
+    container.innerHTML = '';
+    LINE_MODES.forEach((mode) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `chip${state.lineMode === mode.id ? ' selected' : ''}`;
+      btn.textContent = t(mode.titleKey);
+      btn.addEventListener('click', () => {
+        state.lineMode = mode.id;
+        if (pendingMagicOverrides) pendingMagicOverrides.lineMode = null;
+        saveState();
+        renderUI();
+      });
+      container.appendChild(btn);
+    });
+  }
+
+  function createSvgIcon(pathD, className = '') {
+    const ns = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(ns, 'svg');
+    if (className) svg.setAttribute('class', className);
+    svg.setAttribute('viewBox', '0 0 24 24');
+    svg.setAttribute('aria-hidden', 'true');
+    const path = document.createElementNS(ns, 'path');
+    path.setAttribute('d', pathD);
+    svg.appendChild(path);
+    return svg;
+  }
+
+  function renderThemeList() {
+    el.settingsThemeList.textContent = '';
+    Object.values(THEMES).forEach((theme) => {
+      const selected = state.colorTheme === theme.id;
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `theme-item${selected ? ' selected' : ''}`;
+      btn.setAttribute('aria-pressed', selected ? 'true' : 'false');
+
+      const left = document.createElement('span');
+      left.className = 'theme-item-left';
+
+      const swatch = document.createElement('span');
+      swatch.className = 'theme-swatch';
+      swatch.style.background = theme.bg;
+      swatch.style.color = theme.text;
+      swatch.textContent = 'Aa';
+
+      const textWrap = document.createElement('span');
+      const titleDiv = document.createElement('div');
+      titleDiv.className = 'theme-item-title';
+      titleDiv.textContent = t(theme.titleKey);
+      const descDiv = document.createElement('div');
+      descDiv.className = 'theme-item-desc';
+      descDiv.textContent = t(theme.descKey);
+      textWrap.appendChild(titleDiv);
+      textWrap.appendChild(descDiv);
+
+      left.appendChild(swatch);
+      left.appendChild(textWrap);
+      btn.appendChild(left);
+
+      if (selected) {
+        btn.appendChild(createSvgIcon('M9 16.17 4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z', 'theme-check'));
+      }
+
+      btn.addEventListener('click', () => {
+        state.colorTheme = theme.id;
+        if (theme.id !== 'NIGHT_MODE') {
+          state.previousColorTheme = theme.id;
+        }
+        if (pendingMagicOverrides) pendingMagicOverrides.colorTheme = null;
+        saveState();
+        trackEvent('theme_selected', { color_theme: theme.id });
+        renderUI();
+      });
+      el.settingsThemeList.appendChild(btn);
+    });
+  }
+
+  function renderFontChips() {
+    el.settingsFontChips.innerHTML = '';
+    Object.values(FONTS).forEach((font) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `chip${state.fontChoice === font.id ? ' selected' : ''}`;
+      btn.textContent = t(font.titleKey);
+      btn.style.fontFamily = font.family;
+      btn.style.fontWeight = font.weight;
+      btn.addEventListener('click', () => {
+        state.fontChoice = font.id;
+        saveState();
+        renderUI();
+      });
+      el.settingsFontChips.appendChild(btn);
+    });
+  }
+
+  function renderLogoChips() {
+    el.settingsLogoChips.innerHTML = '';
+    const chips = state.customLogoDataUrl
+      ? [...LOGO_TYPES, { id: 'CUSTOM_GALLERY', titleKey: 'logo_custom' }]
+      : LOGO_TYPES;
+    chips.forEach((logo) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `chip${state.logoType === logo.id ? ' selected' : ''}`;
+      btn.textContent = t(logo.titleKey);
+      btn.addEventListener('click', () => {
+        state.logoType = logo.id;
+        saveState();
+        renderUI();
+      });
+      el.settingsLogoChips.appendChild(btn);
+    });
+  }
+
+  function renderHistory() {
+    if (!state.history.length) {
+      el.historySection.classList.add('hidden');
+      el.historyList.textContent = '';
+      return;
+    }
+
+    el.historySection.classList.remove('hidden');
+    el.historyList.textContent = '';
+
+    state.history.forEach((entry) => {
+      const parts = entry.split('|||');
+      const name = parts[0] || '';
+      const sub = parts[1] || '';
+      const label = sub ? `${name} • ${sub}` : name;
+
+      const wrap = document.createElement('div');
+      wrap.className = 'history-chip';
+
+      const mainBtn = document.createElement('button');
+      mainBtn.type = 'button';
+      mainBtn.className = 'history-chip-main';
+      mainBtn.appendChild(createSvgIcon('M13 3a9 9 0 0 0-9 9H1l3.89 3.89.07.14L9 12H6c0-3.87 3.13-7 7-7s7 3.13 7 7-3.13 7-7 7c-1.93 0-3.68-.79-4.94-2.06l-1.42 1.42A8.954 8.954 0 0 0 13 21a9 9 0 0 0 0-18zm-1 5v5l4.28 2.54.72-1.21-3.5-2.08V8H12z'));
+      const textSpan = document.createElement('span');
+      textSpan.className = 'history-chip-text';
+      textSpan.textContent = label;
+      mainBtn.appendChild(textSpan);
+      mainBtn.addEventListener('click', () => {
+        state.passengerName = name;
+        state.subDetails = sub;
+        saveState();
+        renderUI();
+      });
+
+      const delBtn = document.createElement('button');
+      delBtn.type = 'button';
+      delBtn.className = 'history-chip-del';
+      delBtn.setAttribute('aria-label', `${t('cd_clear')} ${name}`);
+      delBtn.appendChild(createSvgIcon('M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z'));
+      delBtn.addEventListener('click', () => {
+        state.history = state.history.filter((item) => item !== entry);
+        saveState();
+        renderUI();
+      });
+
+      wrap.appendChild(mainBtn);
+      wrap.appendChild(delBtn);
+      el.historyList.appendChild(wrap);
+    });
+  }
+
+  /* ========================================================================
+     Fullscreen Board Logic
+     ======================================================================== */
+
+  function saveToHistory(name, sub) {
+    const safeName = name.replace(/\|\|\||;;;/g, ' ').trim();
+    const safeSub = sub.replace(/\|\|\||;;;/g, ' ').trim();
+    if (!safeName) return;
+
+    const filtered = state.history.filter((item) => item.split('|||')[0] !== safeName);
+    const encoded = safeSub ? `${safeName}|||${safeSub}` : safeName;
+    state.history = [encoded, ...filtered].slice(0, 5);
+  }
+
+  function fitBoardTexts() {
+    if (!isBoardActive || !currentBoardRender) return;
+    const { topSubEl, effectiveSubDetails, effectiveMainText, bottomTextEl, bottomText, font, lineMode } = currentBoardRender;
+    requestAnimationFrame(() => {
+      if (!isBoardActive) return;
+      if (topSubEl) {
+        fitAutoSizingText(topSubEl, el.boardTop, effectiveSubDetails, font.family, '600', 'ONE_LINE');
+      }
+      fitAutoSizingText(el.boardMainText, el.boardCenter, effectiveMainText, font.family, font.weight, lineMode);
+      if (bottomTextEl) {
+        fitAutoSizingText(bottomTextEl, el.boardBottom, bottomText, font.family, '600', 'ONE_LINE');
+      }
+    });
+  }
+
+  function renderBoardContent() {
+    const theme = THEMES[getEffectiveBoardThemeId()];
+    const font = FONTS[state.fontChoice];
+    const effectiveLineMode = getEffectiveBoardLineMode();
+
+    const name = state.passengerName.trim();
+    const sub = state.subDetails.trim();
+    const isDemoPreview = !name && !sub;
+
+    const effectiveMainText = name || sub || t('demo_passenger_name');
+    const effectiveSubDetails = name ? sub : '';
+
+    const hasCustomLogo = state.logoType === 'CUSTOM_GALLERY' && !!state.customLogoDataUrl;
+    const hasBuiltInLogo = state.logoType !== 'NONE' && state.logoType !== 'CUSTOM_GALLERY' && !!LOGO_SVGS[state.logoType];
+    const hasAnyLogo = hasCustomLogo || hasBuiltInLogo;
+
+    const bottomText = isDemoPreview
+      ? t('demo_board_hint')
+      : (hasAnyLogo && effectiveSubDetails ? effectiveSubDetails : '');
+
+    // Theme surface
+    el.boardView.style.backgroundColor = theme.bg;
+    el.boardView.classList.toggle('chalkboard', theme.isChalkboard);
+
+    // Top Header
+    el.boardTop.className = 'board-top';
+    el.boardTop.innerHTML = '';
+    el.boardTop.style.color = theme.accent;
+
+    let topSubEl = null;
+    if (hasCustomLogo) {
+      el.boardTop.classList.add('has-custom-logo');
+      const img = document.createElement('img');
+      img.className = 'board-custom-logo';
+      img.src = state.customLogoDataUrl;
+      img.alt = t('logo_custom');
+      el.boardTop.appendChild(img);
+    } else if (hasBuiltInLogo) {
+      el.boardTop.classList.add('has-icon');
+      el.boardTop.innerHTML = LOGO_SVGS[state.logoType];
+    } else if (effectiveSubDetails) {
+      el.boardTop.classList.add('has-sub');
+      topSubEl = document.createElement('div');
+      topSubEl.className = 'auto-text';
+      topSubEl.style.color = theme.secondary;
+      el.boardTop.appendChild(topSubEl);
+    }
+
+    // Bottom Footer
+    el.boardBottom.className = 'board-bottom';
+    el.boardBottom.innerHTML = '';
+    let bottomTextEl = null;
+    if (bottomText) {
+      el.boardBottom.classList.add('has-text');
+      bottomTextEl = document.createElement('div');
+      bottomTextEl.className = 'auto-text';
+      bottomTextEl.style.color = theme.secondary;
+      el.boardBottom.appendChild(bottomTextEl);
+    }
+
+    // Main center text color
+    el.boardMainText.style.color = theme.text;
+
+    currentBoardRender = {
+      topSubEl,
+      effectiveSubDetails,
+      effectiveMainText,
+      bottomTextEl,
+      bottomText,
+      font,
+      lineMode: effectiveLineMode
+    };
+
+    fitBoardTexts();
+
+    return { isDemoPreview };
+  }
+
+  function syncOverlayInertState() {
+    const bgInert = isBoardActive || isSettingsOpen;
+    if (el.inputView) {
+      el.inputView.inert = bgInert;
+      if (bgInert) el.inputView.setAttribute('inert', '');
+      else el.inputView.removeAttribute('inert');
+      el.inputView.setAttribute('aria-hidden', bgInert ? 'true' : 'false');
+    }
+
+    const sheetInert = !isSettingsOpen || isBoardActive;
+    if (el.settingsOverlay) {
+      el.settingsOverlay.inert = sheetInert;
+      if (sheetInert) el.settingsOverlay.setAttribute('inert', '');
+      else el.settingsOverlay.removeAttribute('inert');
+      el.settingsOverlay.setAttribute('aria-hidden', sheetInert ? 'true' : 'false');
+    }
+
+    if (el.boardView) {
+      el.boardView.inert = !isBoardActive;
+      if (!isBoardActive) el.boardView.setAttribute('inert', '');
+      else el.boardView.removeAttribute('inert');
+      el.boardView.setAttribute('aria-hidden', isBoardActive ? 'false' : 'true');
+    }
+  }
+
+  function recordAndLogBoardShown(viaMagicLink) {
+    const name = state.passengerName.trim();
+    const sub = state.subDetails.trim();
+    if (name) {
+      saveToHistory(name, sub);
+      saveState();
+      renderHistory();
+    }
+
+    const isDemoPreview = !name && !sub;
+    const effectiveMain = name || sub;
+    const wordCount = isDemoPreview ? 0 : effectiveMain.split(/\s+/).filter(Boolean).length;
+    const effectiveThemeId = getEffectiveBoardThemeId();
+    const effectiveLineMode = getEffectiveBoardLineMode();
+
+    activeBoardName = name;
+    activeBoardSub = sub;
+    boardOpenedAtMs = Date.now();
+
+    trackEvent('board_shown', {
+      color_theme: effectiveThemeId,
+      line_mode: effectiveLineMode,
+      font_choice: state.fontChoice,
+      logo_type: state.logoType,
+      night_mode: state.isNightMode ? 'on' : 'off',
+      has_sub_details: sub ? 'true' : 'false',
+      word_count: wordCount,
+      is_demo_preview: isDemoPreview ? 'true' : 'false',
+      main_text_type: classifyMainTextType(effectiveMain, isDemoPreview),
+      main_script: isDemoPreview ? 'none' : classifyScript(effectiveMain),
+      main_length_bucket: classifyLengthBucket(isDemoPreview ? '' : effectiveMain),
+      sub_text_type: classifySubTextType(sub),
+      sub_length_bucket: classifyLengthBucket(sub),
+      display_mode: isStandalonePwa() ? 'standalone' : 'browser',
+      via_magic_link: viaMagicLink ? 'true' : 'false'
+    });
+    if (!isDemoPreview) {
+      // Dedicated Google-Ads conversion-ready Key Event for non-demo real driver usage
+      trackEvent('board_shown_real', {
+        color_theme: effectiveThemeId,
+        logo_type: state.logoType,
+        has_sub_details: sub ? 'true' : 'false',
+        main_text_type: classifyMainTextType(effectiveMain, false),
+        sub_text_type: classifySubTextType(sub),
+        display_mode: isStandalonePwa() ? 'standalone' : 'browser',
+        via_magic_link: viaMagicLink ? 'true' : 'false'
+      });
+    }
+    trackScreenView('BoardScreen');
+    return { isDemoPreview };
+  }
+
+  function openBoard(fromPopstate = false, viaMagicLink = false, boardOverrides = null) {
+    if (isBoardActive) return;
+    flushPendingTextSave();
+    lastFocusedBeforeBoard = document.activeElement;
+    const replacedSettingsHistory = isSettingsOpen && history.state && history.state.pickupBoard === 'settings';
+    if (isSettingsOpen) closeSettings(true, true);
+
+    activeBoardOverrides = boardOverrides || pendingMagicOverrides;
+    pendingMagicOverrides = null;
+
+    const { isDemoPreview } = recordAndLogBoardShown(viaMagicLink);
+
+    // Dismiss mobile virtual keyboard
+    if (document.activeElement && typeof document.activeElement.blur === 'function') {
+      document.activeElement.blur();
+    }
+
+    isBoardActive = true;
+    boardHistoryDepth = 1;
+    document.body.classList.add('board-open');
+    el.boardView.classList.remove('hidden');
+    syncOverlayInertState();
+    updateMetaThemeColor();
+
+    if (!fromPopstate) {
+      try {
+        if (replacedSettingsHistory) {
+          history.replaceState({ pickupBoard: 'board' }, '', getCleanRelativeUrl());
+        } else {
+          if (viaMagicLink) {
+            history.replaceState({ pickupBoard: 'input' }, '', getCleanRelativeUrl());
+          }
+          history.pushState({ pickupBoard: 'board' }, '');
+        }
+      } catch {
+        // Ignore history restrictions
+      }
+    }
+
+    renderBoardContent();
+    // Focus the dialog container (tabindex="-1", no outline) instead of the close button so
+    // programmatic focus on cold magic-link launch / Enter never reveals the a11y Close pill.
+    if (el.boardView && typeof el.boardView.focus === 'function') {
+      try {
+        el.boardView.focus({ preventScroll: true });
+      } catch {
+        // Ignore focus errors
+      }
+    }
+
+    // Request Screen Wake Lock (keeps iPhone/iPad/Android screen on)
+    if (state.keepScreenAwake) {
+      acquireWakeLock();
+    }
+
+    // Request native fullscreen where supported (Android Chrome / Desktop)
+    requestBrowserFullscreen();
+
+    // Show temporary "Double-tap to close" pill unless in demo preview (where bottom text instructs double-tap)
+    clearTimeout(hintTimeout);
+    if (!isDemoPreview) {
+      el.boardHintPill.classList.add('visible');
+      hintTimeout = setTimeout(() => {
+        el.boardHintPill.classList.remove('visible');
+      }, 2800);
+    } else {
+      el.boardHintPill.classList.remove('visible');
+    }
+  }
+
+  function flushBoardClosed(closeReason) {
+    if (boardOpenedAtMs === null) return;
+    const durationSeconds = Math.max(0, Math.floor((Date.now() - boardOpenedAtMs) / 1000));
+    boardOpenedAtMs = null;
+
+    const cleanName = activeBoardName.trim();
+    const cleanSub = activeBoardSub.trim();
+    const isDemoPreview = !cleanName && !cleanSub;
+    const effectiveMain = cleanName || cleanSub;
+
+    const closeParams = {
+      duration_seconds: durationSeconds,
+      duration_bucket: classifyDurationBucket(durationSeconds),
+      close_reason: closeReason,
+      is_demo_preview: isDemoPreview ? 'true' : 'false',
+      color_theme: getEffectiveBoardThemeId(),
+      line_mode: getEffectiveBoardLineMode(),
+      has_sub_details: cleanSub ? 'true' : 'false',
+      main_text_type: classifyMainTextType(effectiveMain, isDemoPreview),
+      sub_text_type: classifySubTextType(cleanSub)
+    };
+    if (closeReason === 'background') {
+      closeParams.transport_type = 'beacon';
+    }
+    trackEvent('board_closed', closeParams);
+  }
+
+  function closeBoard(fromPopstate = false) {
+    if (!isBoardActive) return;
+    flushBoardClosed('user_close');
+    isBoardActive = false;
+    activeBoardOverrides = null;
+    currentBoardRender = null;
+    clearTimeout(hintTimeout);
+
+    el.boardHintPill.classList.remove('visible');
+    el.boardView.classList.add('hidden');
+    document.body.classList.remove('board-open');
+    syncOverlayInertState();
+    updateMetaThemeColor();
+
+    releaseWakeLock();
+    exitBrowserFullscreen();
+    trackScreenView('InputScreen');
+
+    const isTextInput = lastFocusedBeforeBoard &&
+      (lastFocusedBeforeBoard.tagName === 'INPUT' || lastFocusedBeforeBoard.tagName === 'TEXTAREA');
+    const focusTarget =
+      !isTextInput &&
+      lastFocusedBeforeBoard &&
+      typeof lastFocusedBeforeBoard.focus === 'function' &&
+      document.contains(lastFocusedBeforeBoard)
+        ? lastFocusedBeforeBoard
+        : el.btnShowBoard;
+    lastFocusedBeforeBoard = null;
+    if (focusTarget && typeof focusTarget.focus === 'function') {
+      try {
+        focusTarget.focus({ preventScroll: true });
+      } catch {
+        // Ignore focus errors
+      }
+    }
+
+    const depth = Math.max(1, boardHistoryDepth);
+    boardHistoryDepth = 0;
+
+    if (!fromPopstate && history.state && history.state.pickupBoard === 'board') {
+      try {
+        pendingHistoryBackCount++;
+        history.go(-depth);
+      } catch {
+        pendingHistoryBackCount = Math.max(0, pendingHistoryBackCount - 1);
+      }
+    } else if (fromPopstate && depth > 1 && history.state && history.state.pickupBoard === 'board') {
+      // Unwind any extra same-document magic-link board entries so the next Back never stalls
+      try {
+        pendingHistoryBackCount++;
+        history.go(-(depth - 1));
+      } catch {
+        pendingHistoryBackCount = Math.max(0, pendingHistoryBackCount - 1);
+      }
+    }
+  }
+
+  /* ========================================================================
+     Wake Lock & Fullscreen APIs
+     ======================================================================== */
+
+  async function acquireWakeLock() {
+    if (!('wakeLock' in navigator)) return;
+    try {
+      if (wakeLockSentinel) return;
+      const sentinel = await navigator.wakeLock.request('screen');
+      // Guard against closing the board OR a concurrent acquire winning while awaiting
+      if (wakeLockSentinel || !isBoardActive || !state.keepScreenAwake) {
+        try {
+          await sentinel.release();
+        } catch {
+          // Ignore
+        }
+        return;
+      }
+      wakeLockSentinel = sentinel;
+      wakeLockSentinel.addEventListener('release', () => {
+        if (wakeLockSentinel === sentinel) {
+          wakeLockSentinel = null;
+        }
+      });
+    } catch {
+      // Silently ignore if low-battery mode or platform restricts wake lock
+    }
+  }
+
+  async function releaseWakeLock() {
+    if (!wakeLockSentinel) return;
+    const sentinel = wakeLockSentinel;
+    wakeLockSentinel = null;
+    try {
+      await sentinel.release();
+    } catch {
+      // Ignore
+    }
+  }
+
+  function requestBrowserFullscreen() {
+    const docEl = document.documentElement;
+    const req = docEl.requestFullscreen || docEl.webkitRequestFullscreen;
+    if (typeof req === 'function' && !document.fullscreenElement && !document.webkitFullscreenElement) {
+      try {
+        const res = req.call(docEl);
+        if (res && typeof res.catch === 'function') res.catch(() => {});
+      } catch {
+        // iOS Safari does not support Fullscreen API on iPhone; standalone PWA already runs fullscreen
+      }
+    }
+  }
+
+  function exitBrowserFullscreen() {
+    const exit = document.exitFullscreen || document.webkitExitFullscreen;
+    if (typeof exit === 'function' && (document.fullscreenElement || document.webkitFullscreenElement)) {
+      try {
+        const res = exit.call(document);
+        if (res && typeof res.catch === 'function') res.catch(() => {});
+      } catch {
+        // Ignore
+      }
+    }
+  }
+
+  /* ========================================================================
+     Settings Bottom Sheet
+     ======================================================================== */
+
+  function openSettings() {
+    if (isSettingsOpen || isBoardActive) return;
+    lastFocusedBeforeSettings = document.activeElement;
+    isSettingsOpen = true;
+    el.settingsOverlay.classList.add('open');
+    syncOverlayInertState();
+    if (el.btnCloseSettings && typeof el.btnCloseSettings.focus === 'function') {
+      try {
+        el.btnCloseSettings.focus({ preventScroll: true });
+      } catch {
+        // Ignore focus errors
+      }
+    }
+    trackScreenView('SettingsSheet');
+    try {
+      history.pushState({ pickupBoard: 'settings' }, '');
+    } catch {
+      // Ignore
+    }
+  }
+
+  function closeSettings(fromPopstate = false, skipFocusRestore = false) {
+    if (!isSettingsOpen) return;
+    isSettingsOpen = false;
+    el.settingsOverlay.classList.remove('open');
+    syncOverlayInertState();
+    if (!isBoardActive) {
+      trackScreenView('InputScreen');
+    }
+    if (!skipFocusRestore) {
+      const focusTarget =
+        lastFocusedBeforeSettings &&
+        typeof lastFocusedBeforeSettings.focus === 'function' &&
+        document.contains(lastFocusedBeforeSettings)
+          ? lastFocusedBeforeSettings
+          : el.btnOpenSettings;
+      if (focusTarget && typeof focusTarget.focus === 'function') {
+        try {
+          focusTarget.focus({ preventScroll: true });
+        } catch {
+          // Ignore focus errors
+        }
+      }
+    }
+    lastFocusedBeforeSettings = null;
+    if (!fromPopstate && history.state && history.state.pickupBoard === 'settings') {
+      try {
+        pendingHistoryBackCount++;
+        history.back();
+      } catch {
+        pendingHistoryBackCount = Math.max(0, pendingHistoryBackCount - 1);
+      }
+    }
+  }
+
+  /* ========================================================================
+     Custom Company Logo Upload (Canvas downscaled to max 512px)
+     ======================================================================== */
+
+  function handleLogoFileUpload(file) {
+    if (!file) return;
+    const objectUrl = URL.createObjectURL(file);
+    const img = new Image();
+
+    const cleanup = () => {
+      try {
+        URL.revokeObjectURL(objectUrl);
+      } catch {
+        // Ignore
+      }
+    };
+
+    img.onload = () => {
+      try {
+        const maxDim = 512;
+        let w = img.naturalWidth || img.width;
+        let h = img.naturalHeight || img.height;
+        if (!w || !h) {
+          showToast(t('btn_custom_logo_upload'));
+          return;
+        }
+        if (w > maxDim || h > maxDim) {
+          const scale = Math.min(maxDim / w, maxDim / h);
+          w = Math.max(1, Math.round(w * scale));
+          h = Math.max(1, Math.round(h * scale));
+        }
+        const canvas = document.createElement('canvas');
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) return;
+        ctx.drawImage(img, 0, 0, w, h);
+
+        let dataUrl = canvas.toDataURL('image/png');
+        // Keep localStorage payload compact for large photographic images while preserving alpha
+        if (dataUrl.length > 1_200_000) {
+          const webpUrl = canvas.toDataURL('image/webp', 0.88);
+          if (webpUrl.startsWith('data:image/webp') && webpUrl.length < dataUrl.length) {
+            dataUrl = webpUrl;
+          }
+        }
+
+        const prevLogoDataUrl = state.customLogoDataUrl;
+        const prevLogoType = state.logoType;
+        let finalLogoDataUrl = dataUrl;
+        let logoSaveResult = saveCustomLogo(finalLogoDataUrl);
+        if (!logoSaveResult.ok) {
+          // Retry at 256px preserving transparency first (WebP -> PNG), falling back to JPEG last
+          const smallScale = Math.min(1, 256 / Math.max(w, h));
+          const smallCanvas = document.createElement('canvas');
+          smallCanvas.width = Math.max(1, Math.round(w * smallScale));
+          smallCanvas.height = Math.max(1, Math.round(h * smallScale));
+          const smallCtx = smallCanvas.getContext('2d');
+          if (smallCtx) {
+            smallCtx.drawImage(img, 0, 0, smallCanvas.width, smallCanvas.height);
+            const smallWebp = smallCanvas.toDataURL('image/webp', 0.85);
+            const candidates = [];
+            if (smallWebp.startsWith('data:image/webp')) candidates.push(smallWebp);
+            candidates.push(smallCanvas.toDataURL('image/png'));
+            for (const candidateUrl of candidates) {
+              finalLogoDataUrl = candidateUrl;
+              logoSaveResult = saveCustomLogo(finalLogoDataUrl);
+              if (logoSaveResult.ok) break;
+            }
+            if (!logoSaveResult.ok) {
+              smallCtx.globalCompositeOperation = 'destination-over';
+              smallCtx.fillStyle = '#FFFFFF';
+              smallCtx.fillRect(0, 0, smallCanvas.width, smallCanvas.height);
+              finalLogoDataUrl = smallCanvas.toDataURL('image/jpeg', 0.8);
+              logoSaveResult = saveCustomLogo(finalLogoDataUrl);
+            }
+          }
+        }
+        if (!logoSaveResult.ok) {
+          // Storage quota exceeded even after retry: restore previous state cleanly
+          state.customLogoDataUrl = prevLogoDataUrl;
+          state.logoType = prevLogoType;
+          saveCustomLogo(prevLogoDataUrl);
+          saveState();
+          renderUI();
+          showToast(`⚠️ ${t('logo_custom')}`);
+          return;
+        }
+        legacyLogoEmbeddedFallback = false;
+        state.customLogoDataUrl = finalLogoDataUrl;
+        state.logoType = 'CUSTOM_GALLERY';
+        saveState();
+        renderUI();
+        showToast(t('logo_saved'));
+      } finally {
+        cleanup();
+      }
+    };
+
+    img.onerror = () => {
+      cleanup();
+      showToast(t('btn_custom_logo_upload'));
+    };
+
+    img.src = objectUrl;
+  }
+
+  /* ========================================================================
+     Magic Board Links (100% Client-Side URL Fragment #name=...) & Sharing
+     ======================================================================== */
+
+  function getCleanBaseUrl() {
+    return `${window.location.origin}${window.location.pathname}`;
+  }
+
+  function getCleanRelativeUrl() {
+    return `${window.location.pathname}${sanitizeSearchParams(window.location.search)}`;
+  }
+
+  function buildMagicBoardUrl() {
+    const params = new URLSearchParams();
+    const name = state.passengerName.trim() || t('demo_passenger_name');
+    const sub = state.subDetails.trim();
+    params.set('name', name);
+    if (sub) params.set('sub', sub);
+    if (state.colorTheme !== 'AIRPORT_YELLOW') {
+      params.set('theme', THEMES[state.colorTheme].slug);
+    }
+    const lineObj = LINE_MODES.find((m) => m.id === state.lineMode);
+    if (lineObj && lineObj.slug !== 'auto') {
+      params.set('lines', lineObj.slug);
+    }
+    params.set('show', '1');
+    return `${getCleanBaseUrl()}#${params.toString()}`;
+  }
+
+  async function shareTextOrCopy(title, text, url, copiedToast) {
+    if (navigator.share) {
+      try {
+        await navigator.share({ title, text, url });
+        return;
+      } catch (err) {
+        if (err && err.name === 'AbortError') return;
+      }
+    }
+    const payload = url ? `${text ? text + ' ' : ''}${url}` : text;
+    try {
+      await navigator.clipboard.writeText(payload);
+      showToast(copiedToast);
+    } catch {
+      window.prompt(title, payload);
+    }
+  }
+
+  function applyUrlParameters(initialHashOverride = null) {
+    const hashSource = initialHashOverride !== null ? initialHashOverride : window.location.hash;
+    const result = applyUrlParametersFromHash(hashSource, state);
+    if (!result.applied) return result;
+
+    pendingMagicOverrides = result.boardOverrides;
+    saveState();
+    // Immediately strip passenger details from address bar & browser history while keeping UTM/gclid
+    try {
+      history.replaceState({ pickupBoard: 'input' }, '', getCleanRelativeUrl());
+    } catch {
+      // Ignore history restrictions
+    }
+    return result;
+  }
+
+  function handleIncomingHash() {
+    const currentHash = window.location.hash;
+    if (!currentHash || currentHash === '#') return false;
+
+    const result = applyUrlParametersFromHash(currentHash, state);
+    if (!result.applied) return false;
+
+    saveState();
+    renderUI();
+
+    const targetState = result.shouldShow ? 'board' : 'input';
+    try {
+      history.replaceState({ pickupBoard: targetState }, '', getCleanRelativeUrl());
+    } catch {
+      // Ignore history restrictions
+    }
+
+    if (result.shouldShow) {
+      if (isBoardActive) {
+        // Same-document magic link while board is already open: update in-place and track depth
+        flushBoardClosed('magic_link_replace');
+        activeBoardOverrides = result.boardOverrides;
+        pendingMagicOverrides = null;
+        boardHistoryDepth = Math.max(1, boardHistoryDepth) + 1;
+        recordAndLogBoardShown(true);
+        updateMetaThemeColor();
+        renderBoardContent();
+      } else {
+        openBoard(true, true, result.boardOverrides);
+      }
+    } else {
+      pendingMagicOverrides = result.boardOverrides;
+      if (isBoardActive) {
+        closeBoard(true);
+      }
+    }
+    return true;
+  }
+
+  /* ========================================================================
+     Platform Detection (iOS Safari Install Tip / PWA Install / Android Play)
+     ======================================================================== */
+
+  function isStandalonePwa() {
+    return (
+      window.matchMedia('(display-mode: standalone)').matches ||
+      window.matchMedia('(display-mode: fullscreen)').matches ||
+      window.navigator.standalone === true
+    );
+  }
+
+  function updatePlatformCard() {
+    const ua = navigator.userAgent || '';
+    const isIOS = /iPad|iPhone|iPod/.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+    const isAndroid = /Android/i.test(ua);
+    const standalone = isStandalonePwa();
+
+    el.btnInstallPwa.classList.add('hidden');
+    el.linkPlayStoreCard.classList.add('hidden');
+
+    if (deferredInstallPrompt && !standalone) {
+      el.platformCard.classList.remove('hidden');
+      el.platformCardText.textContent = isAndroid ? t('android_play_hint') : t('app_name');
+      el.btnInstallPwa.classList.remove('hidden');
+      if (isAndroid) el.linkPlayStoreCard.classList.remove('hidden');
+      return;
+    }
+
+    if (isIOS && !standalone) {
+      el.platformCard.classList.remove('hidden');
+      el.platformCardText.textContent = t('ios_install_hint');
+      return;
+    }
+
+    if (isAndroid && !standalone) {
+      el.platformCard.classList.remove('hidden');
+      el.platformCardText.textContent = t('android_play_hint');
+      el.linkPlayStoreCard.classList.remove('hidden');
+      return;
+    }
+
+    el.platformCard.classList.add('hidden');
+  }
+
+  /* ========================================================================
+     Google Analytics 4 & Consent Mode v2 (G-YZ4YGHVGPW)
+     ======================================================================== */
+
   function applyWebAnalyticsConsent(enabled) {
     window[`ga-disable-${GA_MEASUREMENT_ID}`] = !enabled;
+    if (!enabled) {
+      lastSyncedUserPropsJson = '';
+    }
+    if (enabled && typeof window.__loadPickupGtag === 'function') {
+      window.__loadPickupGtag();
+    }
     if (typeof window.gtag === 'function') {
       const consent = enabled ? 'granted' : 'denied';
       window.gtag('consent', 'update', {
@@ -1173,6 +1839,31 @@
         ad_user_data: consent,
         ad_personalization: consent
       });
+    }
+    if (enabled) {
+      syncWebUserProperties();
+    }
+  }
+
+  function syncWebUserProperties() {
+    if (state.analyticsEnabled === false) {
+      lastSyncedUserPropsJson = '';
+      return;
+    }
+    if (typeof window.gtag !== 'function') return;
+    const props = {
+      preferred_theme: state.colorTheme,
+      dark_mode: state.isNightMode ? 'on' : 'off',
+      has_custom_logo: state.customLogoDataUrl ? 'true' : 'false',
+      pwa_display_mode: isStandalonePwa() ? 'standalone' : 'browser'
+    };
+    const serialized = JSON.stringify(props);
+    if (serialized === lastSyncedUserPropsJson) return;
+    lastSyncedUserPropsJson = serialized;
+    try {
+      window.gtag('set', 'user_properties', props);
+    } catch {
+      // Ignore analytics errors offline
     }
   }
 
@@ -1207,14 +1898,6 @@
     }, 2400);
   }
 
-  function escapeHtml(str) {
-    return String(str)
-      .replace(/&/g, '&amp;')
-      .replace(/</g, '&lt;')
-      .replace(/>/g, '&gt;')
-      .replace(/"/g, '&quot;');
-  }
-
   /* ========================================================================
      Event Listeners
      ======================================================================== */
@@ -1223,13 +1906,13 @@
     el.inputPassenger.addEventListener('input', (e) => {
       state.passengerName = e.target.value;
       el.btnClearPassenger.classList.toggle('hidden', !state.passengerName);
-      saveState();
+      scheduleTextSave();
     });
 
     el.inputSubDetails.addEventListener('input', (e) => {
       state.subDetails = e.target.value;
       el.btnClearSubDetails.classList.toggle('hidden', !state.subDetails);
-      saveState();
+      scheduleTextSave();
     });
 
     el.inputPassenger.addEventListener('keydown', (e) => {
@@ -1266,26 +1949,58 @@
     el.themeBadge.addEventListener('click', () => openSettings());
     el.btnOpenSettings.addEventListener('click', () => openSettings());
     el.btnCloseSettings.addEventListener('click', () => closeSettings());
+    if (el.btnBoardCloseA11y) {
+      el.btnBoardCloseA11y.addEventListener('click', () => closeBoard());
+    }
 
     el.settingsOverlay.addEventListener('click', (e) => {
       if (e.target === el.settingsOverlay) closeSettings();
     });
 
-    // Double-tap / double-click on board to close
+    // Double-tap / double-click on board to close (with swipe & grip-distance protection)
     el.boardView.addEventListener('dblclick', (e) => {
+      if (e.target === el.btnBoardCloseA11y) return;
       e.preventDefault();
       closeBoard();
     });
 
+    el.boardView.addEventListener('touchstart', (e) => {
+      if (e.touches.length !== 1) {
+        touchMovedTooFar = true;
+        return;
+      }
+      touchStartX = e.touches[0].clientX;
+      touchStartY = e.touches[0].clientY;
+      touchMovedTooFar = false;
+    }, { passive: true });
+
+    el.boardView.addEventListener('touchmove', (e) => {
+      if (touchMovedTooFar || e.touches.length !== 1) return;
+      const dx = e.touches[0].clientX - touchStartX;
+      const dy = e.touches[0].clientY - touchStartY;
+      if (Math.hypot(dx, dy) > 24) {
+        touchMovedTooFar = true;
+      }
+    }, { passive: true });
+
     el.boardView.addEventListener('touchend', (e) => {
-      if (e.touches.length > 0) return;
+      if (e.touches.length > 0 || touchMovedTooFar) return;
+      if (e.target === el.btnBoardCloseA11y) return;
+      const touch = e.changedTouches && e.changedTouches[0];
+      const tapX = touch ? touch.clientX : touchStartX;
+      const tapY = touch ? touch.clientY : touchStartY;
       const now = Date.now();
-      if (now - lastTouchEndTime > 40 && now - lastTouchEndTime < 350) {
+      const dt = now - lastTouchEndTime;
+      const dist = Math.hypot(tapX - lastTapX, tapY - lastTapY);
+
+      if (dt > 40 && dt < 350 && dist <= 80) {
         e.preventDefault();
         lastTouchEndTime = 0;
         closeBoard();
       } else {
         lastTouchEndTime = now;
+        lastTapX = tapX;
+        lastTapY = tapY;
       }
     }, { passive: false });
 
@@ -1298,11 +2013,8 @@
 
     el.toggleNightMode.addEventListener('change', (e) => {
       const enabled = e.target.checked;
-      state.isNightMode = enabled;
-      // Exact 1:1 Android behavior: turning ON Night Mode switches board theme to NIGHT_MODE
-      if (enabled) {
-        state.colorTheme = 'NIGHT_MODE';
-      }
+      applyNightModeToggle(state, enabled);
+      if (pendingMagicOverrides) pendingMagicOverrides.colorTheme = null;
       saveState();
       trackEvent('night_mode_toggled', { state: enabled ? 'on' : 'off' });
       renderUI();
@@ -1348,13 +2060,13 @@
     el.btnShareMagicLink.addEventListener('click', handleShareMagic);
 
     el.btnShareApp.addEventListener('click', () => {
-      const webUrl = window.location.href.split('?')[0];
+      const webUrl = getCleanBaseUrl();
       trackEvent('app_shared', { platform: 'pwa' });
       shareTextOrCopy(
         t('app_name'),
         `${t('app_title')} – ${t('app_subtitle')}`,
         webUrl,
-        t('magic_link_copied')
+        `${t('app_title')} ✓`
       );
     });
 
@@ -1365,8 +2077,11 @@
         const mode = isStandalonePwa() ? 'standalone' : 'browser';
         const body = `Platform: ${navigator.platform || 'web'} (${mode})\nLanguage: ${resolveLanguageCode()}\n---\n${t('feedback_email_hint')}\n\n`;
         const mailtoUrl = `mailto:${FEEDBACK_EMAIL}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
+        if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+          navigator.clipboard.writeText(FEEDBACK_EMAIL).catch(() => {});
+        }
         window.location.href = mailtoUrl;
-        showToast(FEEDBACK_EMAIL);
+        showToast(t('feedback_email_copied'));
       });
     }
 
@@ -1412,8 +2127,18 @@
       }
     });
 
-    // Browser back button support
+    // Handle same-document #magic-links opened in an already running tab / installed PWA
+    window.addEventListener('hashchange', handleIncomingHash);
+
+    // Browser back button & fragment navigation support (ignores our own programmatic history.back calls)
     window.addEventListener('popstate', () => {
+      if (window.location.hash && handleIncomingHash()) {
+        return;
+      }
+      if (pendingHistoryBackCount > 0) {
+        pendingHistoryBackCount--;
+        return;
+      }
       if (isBoardActive) {
         closeBoard(true);
       } else if (isSettingsOpen) {
@@ -1421,9 +2146,9 @@
       }
     });
 
-    // Responsive reflow when rotating iPhone/iPad or resizing window
+    // Responsive reflow when rotating iPhone/iPad or resizing window (text fit only, no DOM rebuild)
     const reflowBoard = () => {
-      if (isBoardActive) renderBoardContent();
+      if (isBoardActive) fitBoardTexts();
     };
     window.addEventListener('resize', reflowBoard);
     window.addEventListener('orientationchange', () => {
@@ -1439,6 +2164,7 @@
     // Track visible fullscreen duration & re-acquire Wake Lock across tab switches
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState === 'hidden') {
+        flushPendingTextSave();
         if (isBoardActive) {
           flushBoardClosed('background');
         }
@@ -1455,6 +2181,7 @@
     });
 
     window.addEventListener('pagehide', () => {
+      flushPendingTextSave();
       if (isBoardActive) {
         flushBoardClosed('background');
       }
@@ -1467,6 +2194,20 @@
 
   function registerServiceWorker() {
     if ('serviceWorker' in navigator && (window.location.protocol === 'https:' || window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1')) {
+      let hadController = Boolean(navigator.serviceWorker.controller);
+      let refreshing = false;
+
+      navigator.serviceWorker.addEventListener('controllerchange', () => {
+        if (!hadController) {
+          hadController = true;
+          return;
+        }
+        if (!refreshing && !isBoardActive && !isSettingsOpen && textSaveTimer === null) {
+          refreshing = true;
+          window.location.reload();
+        }
+      });
+
       window.addEventListener('load', () => {
         navigator.serviceWorker.register('./sw.js').catch(() => {
           // Non-fatal if browser restricts SW
@@ -1480,13 +2221,26 @@
      ======================================================================== */
 
   function init() {
-    const autoShowBoard = applyUrlParameters();
+    const initialHash = window.__pickupInitialHash || window.location.hash || '';
+    window.__pickupInitialHash = '';
+    const magic = applyUrlParameters(initialHash);
+
+    // Normalize stale history.state after a browser reload so the next Back press always works
+    if (!magic.applied && history.state && (history.state.pickupBoard === 'board' || history.state.pickupBoard === 'settings')) {
+      try {
+        history.replaceState({ pickupBoard: 'input' }, '', getCleanRelativeUrl());
+      } catch {
+        // Ignore history restrictions
+      }
+    }
+
+    syncOverlayInertState();
     bindEvents();
     applyLocalization();
     registerServiceWorker();
 
-    if (autoShowBoard) {
-      openBoard(true, true);
+    if (magic.shouldShow) {
+      openBoard(false, true, magic.boardOverrides);
     } else {
       trackScreenView('InputScreen');
     }

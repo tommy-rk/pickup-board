@@ -1,6 +1,9 @@
 {
+  "id": "/pickup-board/",
   "name": "Pickup Board - Taxi Chauffeur",
   "short_name": "Pickup Board",
+  "lang": "en",
+  "dir": "auto",
   "description": "Digital airport pickup sign for taxi, limousine & chauffeur drivers. Instant maximum-size name display without mid-word breaks, works 100% offline.",
   "start_url": "./",
   "scope": "./",

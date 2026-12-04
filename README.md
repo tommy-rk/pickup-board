@@ -40,10 +40,10 @@
 
 ## Magic Board Links (For Dispatchers & WhatsApp)
 
-Send a ready-to-display pickup board link directly to a chauffeur via WhatsApp or SMS — tapping the link opens the fullscreen sign immediately:
+Send a ready-to-display pickup board link directly to a chauffeur via WhatsApp or SMS — tapping the link opens the fullscreen sign immediately. Parameters are encoded in the URL fragment (`#...`), so passenger names stay **100% client-side** and are never sent to web servers or analytics:
 
 ```text
-https://tommy-rk.github.io/pickup-board/?name=Peter+Wolf&sub=LH+402&theme=airport&show=1
+https://tommy-rk.github.io/pickup-board/#name=Peter+Wolf&sub=LH+402&theme=airport&show=1
 ```
 
 | Parameter | Values | Description |
@@ -53,6 +53,12 @@ https://tommy-rk.github.io/pickup-board/?name=Peter+Wolf&sub=LH+402&theme=airpor
 | `theme` | `airport`, `oled`, `daylight`, `night`, `chalkboard` | Optional color theme |
 | `lines` | `auto`, `1`, `2`, `3` | Optional line layout |
 | `show` | `1` | Opens fullscreen board immediately |
+
+---
+
+## Privacy & Anonymous Analytics
+
+Passenger names, flight numbers, and uploaded logos remain strictly on your device. Anonymous usage statistics (Google Analytics 4) are **enabled by default** to help improve the app and can be **disabled at any time** via the toggle at the bottom of **Settings** (*Anonymous Usage Statistics*). When disabled, Google Analytics is not loaded at all.
 
 ---
 
