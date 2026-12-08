@@ -1,7 +1,7 @@
 (() => {
   'use strict';
 
-  const APP_VERSION = '2.2.0';
+  const APP_VERSION = '2.2.1';
   const STORAGE_KEY = 'pickupboard_pwa_state_v1';
   const CUSTOM_LOGO_STORAGE_KEY = 'pickupboard_custom_logo_v1';
   const GA_MEASUREMENT_ID = 'G-YZ4YGHVGPW';
@@ -601,6 +601,22 @@
     return 'text_note';
   }
 
+  function formatShareMessage(template, url) {
+    const raw = typeof template === 'string' ? template.trim() : '';
+    const safeUrl = typeof url === 'string' ? url.trim() : '';
+    if (!raw) {
+      return { introText: '', fullText: safeUrl };
+    }
+    const fullText = raw.includes('%1$s')
+      ? raw.replace('%1$s', () => safeUrl)
+      : (safeUrl ? `${raw} ${safeUrl}` : raw);
+    const introText = raw
+      .replace(/\s*%1\$s\s*/g, ' ')
+      .replace(/\s*[:：]\s*$/, '')
+      .trim();
+    return { introText, fullText };
+  }
+
   // Export pure functions for automated Node tests (no-op in browser)
   if (typeof module !== 'undefined' && module.exports) {
     module.exports = {
@@ -621,6 +637,7 @@
       buildPlayInstallReferrerUrl,
       buildAndroidAppIntentUrl,
       shouldShowAndroidInstallPrompt,
+      formatShareMessage,
       classifyLengthBucket,
       classifyDurationBucket,
       classifyMainTextType,
@@ -1920,29 +1937,31 @@
     return `${window.location.pathname}${sanitizeSearchParams(window.location.search)}`;
   }
 
-  function buildMagicBoardUrl() {
+  function buildMagicBoardUrl({ forceDemo = false } = {}) {
     const params = new URLSearchParams();
-    const rawName = state.passengerName.trim();
-    const sub = state.subDetails.trim();
-    const isDemo = !rawName && !sub;
+    const rawName = forceDemo ? '' : state.passengerName.trim();
+    const sub = forceDemo ? '' : state.subDetails.trim();
+    const isDemo = forceDemo || (!rawName && !sub);
     const effectiveName = isDemo ? t('demo_passenger_name') : rawName;
     if (effectiveName) params.set('name', effectiveName);
     if (sub) params.set('sub', sub);
     if (isDemo) params.set('demo', '1');
-    const effectiveThemeId = getEffectiveBoardThemeId();
-    if (effectiveThemeId !== 'AIRPORT_YELLOW') {
-      params.set('theme', THEMES[effectiveThemeId].slug);
-    }
-    const effectiveLineMode = getEffectiveBoardLineMode();
-    const lineObj = LINE_MODES.find((m) => m.id === effectiveLineMode);
-    if (lineObj && lineObj.slug !== 'auto') {
-      params.set('lines', lineObj.slug);
+    if (!forceDemo) {
+      const effectiveThemeId = getEffectiveBoardThemeId();
+      if (effectiveThemeId !== 'AIRPORT_YELLOW') {
+        params.set('theme', THEMES[effectiveThemeId].slug);
+      }
+      const effectiveLineMode = getEffectiveBoardLineMode();
+      const lineObj = LINE_MODES.find((m) => m.id === effectiveLineMode);
+      if (lineObj && lineObj.slug !== 'auto') {
+        params.set('lines', lineObj.slug);
+      }
     }
     params.set('show', '1');
     return `${getCleanBaseUrl()}#${params.toString()}`;
   }
 
-  async function shareTextOrCopy(title, text, url, copiedToast) {
+  async function shareTextOrCopy(title, text, url, copiedToast, fallbackText = null) {
     if (navigator.share) {
       try {
         await navigator.share({ title, text, url });
@@ -1951,7 +1970,7 @@
         if (err && err.name === 'AbortError') return;
       }
     }
-    const payload = url ? `${text ? text + ' ' : ''}${url}` : text;
+    const payload = fallbackText || (url ? `${text ? text + ' ' : ''}${url}` : text);
     try {
       await navigator.clipboard.writeText(payload);
       showToast(copiedToast);
@@ -2294,30 +2313,34 @@
       applyLocalization();
     });
 
-    const handleShareMagic = () => {
-      const magicUrl = buildMagicBoardUrl();
-      const displayLabel = state.passengerName.trim() || state.subDetails.trim() || t('demo_passenger_name');
-      trackEvent('magic_link_shared', { platform: 'pwa', color_theme: getEffectiveBoardThemeId() });
-      shareTextOrCopy(
-        `${t('app_title')}: ${displayLabel}`,
-        `${t('app_title')} – ${displayLabel}`,
-        magicUrl,
-        t('magic_link_copied')
-      );
+    const shareBoard = ({ isAppRecommendation = false } = {}) => {
+      const magicUrl = buildMagicBoardUrl({ forceDemo: isAppRecommendation });
+      const { introText, fullText } = formatShareMessage(t('share_app_message'), magicUrl);
+      if (isAppRecommendation) {
+        trackEvent('app_shared', { platform: 'pwa' });
+        shareTextOrCopy(
+          t('app_name'),
+          introText,
+          magicUrl,
+          t('magic_link_copied'),
+          fullText
+        );
+      } else {
+        const displayLabel = state.passengerName.trim() || state.subDetails.trim() || t('demo_passenger_name');
+        trackEvent('magic_link_shared', { platform: 'pwa', color_theme: getEffectiveBoardThemeId() });
+        shareTextOrCopy(
+          `${t('app_title')}: ${displayLabel}`,
+          introText,
+          magicUrl,
+          t('magic_link_copied'),
+          fullText
+        );
+      }
     };
 
-    el.btnShareLinkTop.addEventListener('click', handleShareMagic);
+    el.btnShareLinkTop.addEventListener('click', () => shareBoard({ isAppRecommendation: false }));
 
-    el.btnShareApp.addEventListener('click', () => {
-      const webUrl = getCleanBaseUrl();
-      trackEvent('app_shared', { platform: 'pwa' });
-      shareTextOrCopy(
-        t('app_name'),
-        `${t('app_title')} – ${t('app_subtitle')}`,
-        webUrl,
-        `${t('app_title')} ✓`
-      );
-    });
+    el.btnShareApp.addEventListener('click', () => shareBoard({ isAppRecommendation: true }));
 
     if (el.btnSendFeedback) {
       el.btnSendFeedback.addEventListener('click', () => {

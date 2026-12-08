@@ -1,4 +1,4 @@
-const CACHE_VERSION = '2.2.0';
+const CACHE_VERSION = '2.2.1';
 const CACHE_PREFIX = 'pickupboard-pwa-';
 const CACHE_NAME = `${CACHE_PREFIX}v${CACHE_VERSION}`;
 const NAVIGATION_TIMEOUT_MS = 2000;
@@ -7,7 +7,7 @@ const PRECACHE_ASSETS = [
   './index.html',
   `./styles.css?v=${CACHE_VERSION}`,
   `./i18n.js?v=${CACHE_VERSION}`,
-  `./app.js?v=${CACHE_VERSION}-1`,
+  `./app.js?v=${CACHE_VERSION}`,
   './manifest.json',
   './icons/icon-192.png',
   './icons/icon-512.png',

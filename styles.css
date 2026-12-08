@@ -1,6 +1,6 @@
 /* ==========================================================================
    Pickup Board — Taxi & Chauffeur PWA Design System
-   1:1 visual companion to Android app (v2.2.0)
+   1:1 visual companion to Android app (v2.2.1)
    ========================================================================== */
 
 :root {
@@ -1170,20 +1170,6 @@ body.dark-mode .theme-check {
   opacity: 0.9;
 }
 
-@media (max-height: 520px) {
-  .install-prompt-card {
-    padding: 14px 16px 12px;
-    gap: 8px;
-  }
-  .install-prompt-icon {
-    width: 36px;
-    height: 36px;
-  }
-  .install-prompt-badge {
-    flex-direction: row;
-  }
-}
-
 .install-prompt-badge {
   display: flex;
   flex-direction: column;
@@ -1192,6 +1178,8 @@ body.dark-mode .theme-check {
 }
 
 .install-prompt-icon {
+  width: 52px;
+  height: 52px;
   border-radius: 14px;
   box-shadow: 0 6px 16px rgba(0, 0, 0, 0.22);
 }
@@ -1247,11 +1235,64 @@ body.dark-mode .theme-check {
 }
 
 .install-prompt-cta-app {
+  appearance: none;
+  border: none;
   width: 100%;
   min-height: 52px;
-  text-decoration: none;
+  padding: 12px 18px;
+  border-radius: var(--radius-md);
+  background: #111111;
+  color: #FFFFFF;
+  font-family: inherit;
   font-size: 0.96rem;
+  font-weight: 700;
   letter-spacing: 0.01em;
+  text-decoration: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  cursor: pointer;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.18);
+  transition: background-color 0.15s ease, transform 0.12s ease, box-shadow 0.15s ease;
+}
+
+.install-prompt-cta-app:focus-visible {
+  outline: 2px solid var(--text-primary);
+  outline-offset: 3px;
+}
+
+.install-prompt-cta-app:active {
+  background: #000000;
+  transform: scale(0.985);
+}
+
+body.dark-mode .install-prompt-cta-app {
+  background: var(--yellow-primary);
+  color: var(--on-yellow);
+  box-shadow: var(--shadow-cta);
+}
+
+body.dark-mode .install-prompt-cta-app:active {
+  background: var(--yellow-active);
+}
+
+@media (hover: hover) {
+  .install-prompt-cta-app:hover {
+    background: #242424;
+    transform: translateY(-1px);
+  }
+
+  body.dark-mode .install-prompt-cta-app:hover {
+    background: var(--yellow-hover);
+  }
+}
+
+.install-prompt-cta-app svg {
+  width: 20px;
+  height: 20px;
+  flex-shrink: 0;
+  fill: currentColor;
 }
 
 .install-prompt-cta-pwa {
@@ -1271,4 +1312,18 @@ body.dark-mode .theme-check {
 .install-prompt-cta-pwa:hover {
   color: var(--text-primary);
   background: var(--surface-subtle);
+}
+
+@media (max-height: 520px) {
+  .install-prompt-card {
+    padding: 14px 16px 12px;
+    gap: 8px;
+  }
+  .install-prompt-icon {
+    width: 36px;
+    height: 36px;
+  }
+  .install-prompt-badge {
+    flex-direction: row;
+  }
 }
