@@ -720,7 +720,6 @@
     btnUploadLogo: document.getElementById('btn-upload-logo'),
     labelUploadLogo: document.getElementById('label-upload-logo'),
     selectLanguage: document.getElementById('select-language'),
-    btnShareMagicLink: document.getElementById('btn-share-magic-link'),
     btnShareApp: document.getElementById('btn-share-app'),
     btnSendFeedback: document.getElementById('btn-send-feedback'),
     linkPlayStoreSettings: document.getElementById('link-play-store-settings'),
@@ -2308,7 +2307,6 @@
     };
 
     el.btnShareLinkTop.addEventListener('click', handleShareMagic);
-    el.btnShareMagicLink.addEventListener('click', handleShareMagic);
 
     el.btnShareApp.addEventListener('click', () => {
       const webUrl = getCleanBaseUrl();

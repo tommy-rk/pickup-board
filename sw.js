@@ -7,7 +7,7 @@ const PRECACHE_ASSETS = [
   './index.html',
   `./styles.css?v=${CACHE_VERSION}`,
   `./i18n.js?v=${CACHE_VERSION}`,
-  `./app.js?v=${CACHE_VERSION}`,
+  `./app.js?v=${CACHE_VERSION}-1`,
   './manifest.json',
   './icons/icon-192.png',
   './icons/icon-512.png',
