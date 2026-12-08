@@ -1,7 +1,7 @@
 (() => {
   'use strict';
 
-  const APP_VERSION = '2.1.8';
+  const APP_VERSION = '2.2.0';
   const STORAGE_KEY = 'pickupboard_pwa_state_v1';
   const CUSTOM_LOGO_STORAGE_KEY = 'pickupboard_custom_logo_v1';
   const GA_MEASUREMENT_ID = 'G-YZ4YGHVGPW';
@@ -283,7 +283,7 @@
 
   function sanitizeMagicField(value) {
     const cleaned = String(value || '')
-      .replace(/[\u0000-\u001F\u007F]+/g, ' ')
+      .replace(/[\u0000-\u001F\u007F-\u009F\u00AD\u200B-\u200F\u2028\u2029\u202A-\u202E\u2060\u2066-\u2069\uFEFF]+/g, ' ')
       .replace(/\s+/g, ' ')
       .trim();
     return Array.from(cleaned).slice(0, 200).join('');
@@ -352,10 +352,20 @@
 
   function applyUrlParametersFromHash(hashString, targetState) {
     const rawHash = String(hashString || '').replace(/^#/, '');
-    if (!rawHash) return { applied: false, shouldShow: false, boardOverrides: null };
+    if (!rawHash) return { applied: false, shouldShow: false, boardOverrides: null, isDemoPreview: false };
 
-    const params = new URLSearchParams(rawHash);
-    if (!params.toString()) return { applied: false, shouldShow: false, boardOverrides: null };
+    const rawParams = new URLSearchParams(rawHash);
+    const params = new Map();
+    let count = 0;
+    rawParams.forEach((val, key) => {
+      if (count >= 32) return;
+      count++;
+      const lower = String(key || '').trim().toLowerCase();
+      if (lower && !params.has(lower)) {
+        params.set(lower, val);
+      }
+    });
+    if (params.size === 0) return { applied: false, shouldShow: false, boardOverrides: null, isDemoPreview: false };
 
     const hasNameParam = params.has('name') || params.has('passenger');
     const hasSubParam = params.has('sub') || params.has('flight') || params.has('company');
@@ -366,16 +376,12 @@
         ? params.get('flight')
         : params.get('company');
 
-    const themeSlug = (params.get('theme') || '').toLowerCase();
-    const linesSlug = (params.get('lines') || '').toLowerCase();
-    const shouldShow = params.get('show') === '1' || params.get('board') === '1';
-
-    // When a Magic Link supplies passenger or sub-details, reset the omitted counterpart
-    // so stale details from a previous passenger never bleed onto the new board.
-    if (hasNameParam || hasSubParam) {
-      targetState.passengerName = hasNameParam ? sanitizeMagicField(nameVal) : '';
-      targetState.subDetails = hasSubParam ? sanitizeMagicField(subVal) : '';
-    }
+    const themeSlug = (params.get('theme') || '').trim().toLowerCase();
+    const linesSlug = (params.get('lines') || '').trim().toLowerCase();
+    const showRaw = (params.get('show') || params.get('board') || '').trim().toLowerCase();
+    const showRequested = showRaw === '1' || showRaw === 'true';
+    const demoRaw = (params.get('demo') || '').trim().toLowerCase();
+    const isDemoPreview = demoRaw === '1' || demoRaw === 'true';
 
     // Theme & line mode from Magic Links apply only as temporary overrides for this board
     // so the driver's persisted default theme/layout stays intact.
@@ -399,7 +405,125 @@
       ? { colorTheme: overrideTheme, lineMode: overrideLines }
       : null;
 
-    return { applied: true, shouldShow, boardOverrides };
+    if (!hasNameParam && !hasSubParam && !boardOverrides && !showRequested && !isDemoPreview) {
+      return { applied: false, shouldShow: false, boardOverrides: null, isDemoPreview: false };
+    }
+
+    const cleanName = hasNameParam ? sanitizeMagicField(nameVal) : '';
+    const cleanSub = hasSubParam ? sanitizeMagicField(subVal) : '';
+
+    // When a Magic Link supplies passenger or sub-details (or demo=1), reset the omitted counterpart
+    // so stale details from a previous passenger never bleed onto the new board.
+    if (isDemoPreview) {
+      targetState.passengerName = '';
+      targetState.subDetails = '';
+    } else if (hasNameParam || hasSubParam) {
+      targetState.passengerName = cleanName;
+      targetState.subDetails = cleanSub;
+    }
+
+    const hasTextParams = hasNameParam || hasSubParam;
+    const shouldShow = showRequested && (isDemoPreview || (hasTextParams && Boolean(cleanName || cleanSub)));
+
+    return { applied: true, shouldShow, boardOverrides, isDemoPreview };
+  }
+
+  function buildPlayInstallReferrerUrl({
+    passengerName = '',
+    subDetails = '',
+    colorTheme = 'AIRPORT_YELLOW',
+    lineMode = 'AUTO',
+    isDemoPreview = false
+  } = {}) {
+    const base = 'https://play.google.com/store/apps/details?id=de.kuczek.pickupboard';
+    const cleanName = isDemoPreview ? '' : sanitizeMagicField(passengerName);
+    const cleanSub = isDemoPreview ? '' : sanitizeMagicField(subDetails);
+    const themeObj = THEMES[colorTheme];
+    const themeSlug = themeObj && themeObj.id !== 'AIRPORT_YELLOW' ? themeObj.slug : '';
+    const lineObj = LINE_MODES.find((m) => m.id === lineMode);
+    const lineSlug = lineObj && lineObj.slug !== 'auto' ? lineObj.slug : '';
+
+    const buildRefString = (nameVal, subVal) => {
+      const ref = new URLSearchParams();
+      ref.set('utm_source', 'magic_link');
+      ref.set('utm_medium', 'pwa_prompt');
+      if (isDemoPreview) {
+        ref.set('pb_demo', '1');
+      } else {
+        if (nameVal) ref.set('pb_name', nameVal);
+        if (subVal) ref.set('pb_sub', subVal);
+      }
+      if (themeSlug) ref.set('pb_theme', themeSlug);
+      if (lineSlug) ref.set('pb_lines', lineSlug);
+      ref.set('pb_show', '1');
+      return ref.toString();
+    };
+
+    // Cap encoded referrer to <= 500 chars so Google Play Install Referrer never truncates payload
+    // (even for multi-byte UTF-8 / CJK / emoji names where double-encoding expands 12-24x)
+    const namePoints = Array.from(cleanName);
+    const subPoints = Array.from(cleanSub);
+    let maxNameCp = Math.min(namePoints.length, 120);
+    let maxSubCp = Math.min(subPoints.length, 80);
+    let encodedRef = encodeURIComponent(
+      buildRefString(namePoints.slice(0, maxNameCp).join('').trim(), subPoints.slice(0, maxSubCp).join('').trim())
+    );
+    while (encodedRef.length > 500 && (maxSubCp > 0 || maxNameCp > 4)) {
+      if (maxSubCp > 0) {
+        maxSubCp = Math.max(0, maxSubCp - Math.max(4, Math.ceil(maxSubCp / 3)));
+      } else {
+        maxNameCp = Math.max(4, maxNameCp - Math.max(4, Math.ceil(maxNameCp / 3)));
+      }
+      encodedRef = encodeURIComponent(
+        buildRefString(namePoints.slice(0, maxNameCp).join('').trim(), subPoints.slice(0, maxSubCp).join('').trim())
+      );
+    }
+    return `${base}&referrer=${encodedRef}`;
+  }
+
+  /**
+   * Builds an Android intent:// URI that:
+   * 1. Opens Pickup Board directly & 100% locally via pickupboard:// if already installed (even in in-app WebViews).
+   * 2. Automatically falls back via S.browser_fallback_url to Google Play with the deferred Play Install Referrer if not installed.
+   */
+  function buildAndroidAppIntentUrl({
+    passengerName = '',
+    subDetails = '',
+    colorTheme = null,
+    lineMode = null,
+    isDemoPreview = false
+  } = {}) {
+    const cleanName = isDemoPreview ? '' : sanitizeMagicField(passengerName);
+    const cleanSub = isDemoPreview ? '' : sanitizeMagicField(subDetails);
+    const themeObj = colorTheme ? THEMES[colorTheme] : null;
+    const themeSlug = themeObj ? themeObj.slug : '';
+    const lineObj = lineMode ? LINE_MODES.find((m) => m.id === lineMode) : null;
+    const lineSlug = lineObj ? lineObj.slug : '';
+
+    const appParams = new URLSearchParams();
+    if (isDemoPreview) {
+      appParams.set('demo', '1');
+    } else {
+      if (cleanName) appParams.set('name', cleanName);
+      if (cleanSub) appParams.set('sub', cleanSub);
+    }
+    if (themeSlug) appParams.set('theme', themeSlug);
+    if (lineSlug) appParams.set('lines', lineSlug);
+    appParams.set('show', '1');
+
+    const playFallbackUrl = buildPlayInstallReferrerUrl({
+      passengerName: cleanName,
+      subDetails: cleanSub,
+      colorTheme: colorTheme || 'AIRPORT_YELLOW',
+      lineMode: lineMode || 'AUTO',
+      isDemoPreview
+    });
+    return `intent://board?${appParams.toString()}#Intent;scheme=pickupboard;package=de.kuczek.pickupboard;S.browser_fallback_url=${encodeURIComponent(playFallbackUrl)};end`;
+  }
+
+  function shouldShowAndroidInstallPrompt({ userAgent = '', isStandalone = false, shouldShowMagicBoard = false } = {}) {
+    if (!shouldShowMagicBoard || isStandalone) return false;
+    return /android/i.test(String(userAgent || ''));
   }
 
   const TITLE_PREFIX_REGEX = /^(mr|mrs|ms|miss|dr|prof|herr|frau|sir|lady|mme|monsieur|madame|sig|sr|sra)\.?(\s|$)/i;
@@ -494,6 +618,9 @@
       getCandidates,
       binarySearchMaxFontSize,
       applyUrlParametersFromHash,
+      buildPlayInstallReferrerUrl,
+      buildAndroidAppIntentUrl,
+      shouldShowAndroidInstallPrompt,
       classifyLengthBucket,
       classifyDurationBucket,
       classifyMainTextType,
@@ -514,6 +641,9 @@
   let state = loadState();
   let isBoardActive = false;
   let isSettingsOpen = false;
+  let isInstallPromptOpen = false;
+  let pendingInstallPrompt = null;
+  let activeBoardIsDemo = false;
   let wakeLockSentinel = null;
   let hintTimeout = null;
   let toastTimeout = null;
@@ -598,6 +728,14 @@
     iconAnalytics: document.getElementById('icon-analytics'),
     descAnalytics: document.getElementById('desc-analytics'),
     sheetFooterVersion: document.getElementById('sheet-footer-version'),
+
+    // Android app install prompt interstitial
+    installPromptOverlay: document.getElementById('install-prompt-overlay'),
+    installPromptPreview: document.getElementById('install-prompt-preview'),
+    installPromptPreviewName: document.getElementById('install-prompt-preview-name'),
+    installPromptPreviewSub: document.getElementById('install-prompt-preview-sub'),
+    btnInstallPromptPlay: document.getElementById('btn-install-prompt-play'),
+    btnInstallPromptPwa: document.getElementById('btn-install-prompt-pwa'),
 
     toast: document.getElementById('toast')
   };
@@ -1211,7 +1349,7 @@
   }
 
   function syncOverlayInertState() {
-    const bgInert = isBoardActive || isSettingsOpen;
+    const bgInert = isBoardActive || isSettingsOpen || isInstallPromptOpen;
     if (el.inputView) {
       el.inputView.inert = bgInert;
       if (bgInert) el.inputView.setAttribute('inert', '');
@@ -1219,7 +1357,7 @@
       el.inputView.setAttribute('aria-hidden', bgInert ? 'true' : 'false');
     }
 
-    const sheetInert = !isSettingsOpen || isBoardActive;
+    const sheetInert = !isSettingsOpen || isBoardActive || isInstallPromptOpen;
     if (el.settingsOverlay) {
       el.settingsOverlay.inert = sheetInert;
       if (sheetInert) el.settingsOverlay.setAttribute('inert', '');
@@ -1228,28 +1366,126 @@
     }
 
     if (el.boardView) {
-      el.boardView.inert = !isBoardActive;
-      if (!isBoardActive) el.boardView.setAttribute('inert', '');
+      el.boardView.inert = !isBoardActive || isInstallPromptOpen;
+      if (!isBoardActive || isInstallPromptOpen) el.boardView.setAttribute('inert', '');
       else el.boardView.removeAttribute('inert');
-      el.boardView.setAttribute('aria-hidden', isBoardActive ? 'false' : 'true');
+      el.boardView.setAttribute('aria-hidden', isBoardActive && !isInstallPromptOpen ? 'false' : 'true');
+    }
+
+    if (el.installPromptOverlay) {
+      el.installPromptOverlay.inert = !isInstallPromptOpen;
+      if (!isInstallPromptOpen) el.installPromptOverlay.setAttribute('inert', '');
+      else el.installPromptOverlay.removeAttribute('inert');
+      el.installPromptOverlay.setAttribute('aria-hidden', isInstallPromptOpen ? 'false' : 'true');
     }
   }
 
-  function recordAndLogBoardShown(viaMagicLink) {
-    const name = state.passengerName.trim();
-    const sub = state.subDetails.trim();
-    if (name) {
+  function showAndroidInstallPrompt(magic) {
+    if (!el.installPromptOverlay) {
+      openBoard(false, true, magic.boardOverrides, magic.isDemoPreview);
+      return;
+    }
+    if (isBoardActive) {
+      flushBoardClosed('magic_link_replace');
+      isBoardActive = false;
+      activeBoardIsDemo = false;
+      activeBoardOverrides = null;
+      currentBoardRender = null;
+      clearTimeout(hintTimeout);
+      if (el.boardHintPill) el.boardHintPill.classList.remove('visible');
+      if (el.boardView) el.boardView.classList.add('hidden');
+      document.body.classList.remove('board-open');
+      releaseWakeLock();
+      exitBrowserFullscreen();
+    }
+    if (isSettingsOpen) closeSettings(true, true);
+
+    const overrideThemeId = (magic.boardOverrides && magic.boardOverrides.colorTheme) || null;
+    const overrideLineMode = (magic.boardOverrides && magic.boardOverrides.lineMode) || null;
+    const cleanName = magic.isDemoPreview ? '' : state.passengerName.trim();
+    const cleanSub = magic.isDemoPreview ? '' : state.subDetails.trim();
+
+    pendingInstallPrompt = {
+      passengerName: cleanName,
+      subDetails: cleanSub,
+      boardOverrides: magic.boardOverrides || null,
+      overrideThemeId,
+      overrideLineMode,
+      isDemoPreview: Boolean(magic.isDemoPreview)
+    };
+
+    const previewTheme = THEMES[overrideThemeId || state.colorTheme] || THEMES.AIRPORT_YELLOW;
+    const mainPreviewText = cleanName || cleanSub || t('demo_passenger_name');
+    const subPreviewText = cleanName ? cleanSub : '';
+
+    if (el.installPromptPreview) {
+      el.installPromptPreview.style.backgroundColor = previewTheme.bg;
+      el.installPromptPreview.style.color = previewTheme.text;
+    }
+    if (el.installPromptPreviewName) {
+      el.installPromptPreviewName.textContent = mainPreviewText;
+    }
+    if (el.installPromptPreviewSub) {
+      el.installPromptPreviewSub.textContent = subPreviewText;
+      el.installPromptPreviewSub.classList.toggle('hidden', !subPreviewText);
+    }
+
+    isInstallPromptOpen = true;
+    el.installPromptOverlay.classList.remove('hidden');
+    syncOverlayInertState();
+    trackEvent('install_prompt_shown', {
+      has_sub_details: cleanSub ? 'true' : 'false',
+      is_demo_preview: magic.isDemoPreview ? 'true' : 'false'
+    });
+    if (typeof el.installPromptOverlay.focus === 'function') {
+      try {
+        el.installPromptOverlay.focus({ preventScroll: true });
+      } catch {
+        // Ignore focus errors
+      }
+    }
+  }
+
+  function closeInstallPromptOverlay() {
+    pendingInstallPrompt = null;
+    isInstallPromptOpen = false;
+    if (el.installPromptOverlay) {
+      el.installPromptOverlay.classList.add('hidden');
+    }
+    syncOverlayInertState();
+  }
+
+  function dismissAndroidInstallPromptToPwa() {
+    if (!isInstallPromptOpen) return;
+    const pending = pendingInstallPrompt;
+    closeInstallPromptOverlay();
+    // Ensure focus returns to a valid InputScreen control when the board is later closed
+    lastFocusedBeforeBoard = el.btnShowBoard || null;
+    trackEvent('install_prompt_pwa_continued', { platform: 'pwa' });
+    openBoard(
+      false,
+      true,
+      pending ? pending.boardOverrides : null,
+      pending ? pending.isDemoPreview : false
+    );
+  }
+
+  function recordAndLogBoardShown(viaMagicLink, forceDemoPreview = false) {
+    const name = forceDemoPreview ? '' : state.passengerName.trim();
+    const sub = forceDemoPreview ? '' : state.subDetails.trim();
+    const isDemoPreview = forceDemoPreview || (!name && !sub);
+    if (!isDemoPreview && name) {
       saveToHistory(name, sub);
       saveState();
       renderHistory();
     }
 
-    const isDemoPreview = !name && !sub;
     const effectiveMain = name || sub;
     const wordCount = isDemoPreview ? 0 : effectiveMain.split(/\s+/).filter(Boolean).length;
     const effectiveThemeId = getEffectiveBoardThemeId();
     const effectiveLineMode = getEffectiveBoardLineMode();
 
+    activeBoardIsDemo = isDemoPreview;
     activeBoardName = name;
     activeBoardSub = sub;
     boardOpenedAtMs = Date.now();
@@ -1287,7 +1523,7 @@
     return { isDemoPreview };
   }
 
-  function openBoard(fromPopstate = false, viaMagicLink = false, boardOverrides = null) {
+  function openBoard(fromPopstate = false, viaMagicLink = false, boardOverrides = null, forceDemoPreview = false) {
     if (isBoardActive) return;
     flushPendingTextSave();
     lastFocusedBeforeBoard = document.activeElement;
@@ -1297,7 +1533,7 @@
     activeBoardOverrides = boardOverrides || pendingMagicOverrides;
     pendingMagicOverrides = null;
 
-    const { isDemoPreview } = recordAndLogBoardShown(viaMagicLink);
+    const { isDemoPreview } = recordAndLogBoardShown(viaMagicLink, forceDemoPreview);
 
     // Dismiss mobile virtual keyboard
     if (document.activeElement && typeof document.activeElement.blur === 'function') {
@@ -1362,9 +1598,9 @@
     const durationSeconds = Math.max(0, Math.floor((Date.now() - boardOpenedAtMs) / 1000));
     boardOpenedAtMs = null;
 
-    const cleanName = activeBoardName.trim();
-    const cleanSub = activeBoardSub.trim();
-    const isDemoPreview = !cleanName && !cleanSub;
+    const cleanName = activeBoardIsDemo ? '' : activeBoardName.trim();
+    const cleanSub = activeBoardIsDemo ? '' : activeBoardSub.trim();
+    const isDemoPreview = activeBoardIsDemo || (!cleanName && !cleanSub);
     const effectiveMain = cleanName || cleanSub;
 
     const closeParams = {
@@ -1388,6 +1624,7 @@
     if (!isBoardActive) return;
     flushBoardClosed('user_close');
     isBoardActive = false;
+    activeBoardIsDemo = false;
     activeBoardOverrides = null;
     currentBoardRender = null;
     clearTimeout(hintTimeout);
@@ -1686,14 +1923,19 @@
 
   function buildMagicBoardUrl() {
     const params = new URLSearchParams();
-    const name = state.passengerName.trim() || t('demo_passenger_name');
+    const rawName = state.passengerName.trim();
     const sub = state.subDetails.trim();
-    params.set('name', name);
+    const isDemo = !rawName && !sub;
+    const effectiveName = isDemo ? t('demo_passenger_name') : rawName;
+    if (effectiveName) params.set('name', effectiveName);
     if (sub) params.set('sub', sub);
-    if (state.colorTheme !== 'AIRPORT_YELLOW') {
-      params.set('theme', THEMES[state.colorTheme].slug);
+    if (isDemo) params.set('demo', '1');
+    const effectiveThemeId = getEffectiveBoardThemeId();
+    if (effectiveThemeId !== 'AIRPORT_YELLOW') {
+      params.set('theme', THEMES[effectiveThemeId].slug);
     }
-    const lineObj = LINE_MODES.find((m) => m.id === state.lineMode);
+    const effectiveLineMode = getEffectiveBoardLineMode();
+    const lineObj = LINE_MODES.find((m) => m.id === effectiveLineMode);
     if (lineObj && lineObj.slug !== 'auto') {
       params.set('lines', lineObj.slug);
     }
@@ -1753,19 +1995,28 @@
     }
 
     if (result.shouldShow) {
-      if (isBoardActive) {
+      if (shouldShowAndroidInstallPrompt({
+        userAgent: navigator.userAgent,
+        isStandalone: isStandalonePwa(),
+        shouldShowMagicBoard: true
+      })) {
+        showAndroidInstallPrompt(result);
+      } else if (isBoardActive) {
         // Same-document magic link while board is already open: update in-place and track depth
         flushBoardClosed('magic_link_replace');
         activeBoardOverrides = result.boardOverrides;
         pendingMagicOverrides = null;
         boardHistoryDepth = Math.max(1, boardHistoryDepth) + 1;
-        recordAndLogBoardShown(true);
+        recordAndLogBoardShown(true, result.isDemoPreview);
         updateMetaThemeColor();
         renderBoardContent();
       } else {
-        openBoard(true, true, result.boardOverrides);
+        openBoard(true, true, result.boardOverrides, result.isDemoPreview);
       }
     } else {
+      if (isInstallPromptOpen) {
+        closeInstallPromptOverlay();
+      }
       pendingMagicOverrides = result.boardOverrides;
       if (isBoardActive) {
         closeBoard(true);
@@ -2046,11 +2297,11 @@
 
     const handleShareMagic = () => {
       const magicUrl = buildMagicBoardUrl();
-      const name = state.passengerName.trim() || t('demo_passenger_name');
-      trackEvent('magic_link_shared', { color_theme: state.colorTheme });
+      const displayLabel = state.passengerName.trim() || state.subDetails.trim() || t('demo_passenger_name');
+      trackEvent('magic_link_shared', { platform: 'pwa', color_theme: getEffectiveBoardThemeId() });
       shareTextOrCopy(
-        `${t('app_title')}: ${name}`,
-        `${t('app_title')} – ${name}`,
+        `${t('app_title')}: ${displayLabel}`,
+        `${t('app_title')} – ${displayLabel}`,
         magicUrl,
         t('magic_link_copied')
       );
@@ -2095,6 +2346,34 @@
       });
     }
 
+    if (el.btnInstallPromptPlay) {
+      el.btnInstallPromptPlay.addEventListener('click', () => {
+        const pending = pendingInstallPrompt;
+        trackEvent('install_prompt_play_clicked', { platform: 'pwa' });
+        trackEvent('google_play_clicked', { source: 'magic_link_interstitial' });
+        // Build intent:// URL dynamically on click (never placed in DOM <a href>) so GA4
+        // Enhanced Measurement outbound click tracking can never capture link_url containing PII.
+        const intentUrl = buildAndroidAppIntentUrl({
+          passengerName: pending ? pending.passengerName : '',
+          subDetails: pending ? pending.subDetails : '',
+          colorTheme: pending ? pending.overrideThemeId : null,
+          lineMode: pending ? pending.overrideLineMode : null,
+          isDemoPreview: Boolean(pending && pending.isDemoPreview)
+        });
+        if (typeof window.location.assign === 'function') {
+          window.location.assign(intentUrl);
+        } else {
+          window.location.href = intentUrl;
+        }
+      });
+    }
+
+    if (el.btnInstallPromptPwa) {
+      el.btnInstallPromptPwa.addEventListener('click', () => {
+        dismissAndroidInstallPromptToPwa();
+      });
+    }
+
     // Install PWA prompt (Chrome / Edge / Android)
     window.addEventListener('beforeinstallprompt', (e) => {
       e.preventDefault();
@@ -2119,10 +2398,11 @@
       updatePlatformCard();
     });
 
-    // Keyboard Escape closes board or settings
+    // Keyboard Escape closes install prompt (continuing to PWA board), board, or settings
     document.addEventListener('keydown', (e) => {
       if (e.key === 'Escape') {
-        if (isBoardActive) closeBoard();
+        if (isInstallPromptOpen) dismissAndroidInstallPromptToPwa();
+        else if (isBoardActive) closeBoard();
         else if (isSettingsOpen) closeSettings();
       }
     });
@@ -2202,7 +2482,7 @@
           hadController = true;
           return;
         }
-        if (!refreshing && !isBoardActive && !isSettingsOpen && textSaveTimer === null) {
+        if (!refreshing && !isBoardActive && !isSettingsOpen && !isInstallPromptOpen && textSaveTimer === null) {
           refreshing = true;
           window.location.reload();
         }
@@ -2240,7 +2520,15 @@
     registerServiceWorker();
 
     if (magic.shouldShow) {
-      openBoard(false, true, magic.boardOverrides);
+      if (shouldShowAndroidInstallPrompt({
+        userAgent: navigator.userAgent,
+        isStandalone: isStandalonePwa(),
+        shouldShowMagicBoard: true
+      })) {
+        showAndroidInstallPrompt(magic);
+      } else {
+        openBoard(false, true, magic.boardOverrides, magic.isDemoPreview);
+      }
     } else {
       trackScreenView('InputScreen');
     }

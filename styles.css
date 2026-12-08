@@ -1,6 +1,6 @@
 /* ==========================================================================
    Pickup Board — Taxi & Chauffeur PWA Design System
-   1:1 visual companion to Android app (v2.1.8)
+   1:1 visual companion to Android app (v2.2.0)
    ========================================================================== */
 
 :root {
@@ -1119,4 +1119,156 @@ body.dark-mode .theme-check {
 
 .hidden {
   display: none !important;
+}
+
+/* ==========================================================================
+   Android App Install Prompt Overlay (for incoming Magic Links in Android browsers)
+   ========================================================================== */
+
+.install-prompt-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 160;
+  display: flex;
+  flex-direction: column;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  padding: max(16px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) max(16px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
+  background: rgba(0, 0, 0, 0.72);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+}
+
+.install-prompt-overlay:focus {
+  outline: none;
+}
+
+.install-prompt-card {
+  width: 100%;
+  max-width: 420px;
+  margin: auto;
+  background: var(--surface-elevated);
+  color: var(--text-primary);
+  border: 1px solid var(--border);
+  border-radius: 20px;
+  padding: 22px 20px 18px;
+  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.42);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 12px;
+  flex-shrink: 0;
+}
+
+.install-prompt-privacy {
+  margin: -4px 0 0;
+  font-size: 0.74rem;
+  line-height: 1.35;
+  color: var(--text-secondary);
+  opacity: 0.9;
+}
+
+@media (max-height: 520px) {
+  .install-prompt-card {
+    padding: 14px 16px 12px;
+    gap: 8px;
+  }
+  .install-prompt-icon {
+    width: 36px;
+    height: 36px;
+  }
+  .install-prompt-badge {
+    flex-direction: row;
+  }
+}
+
+.install-prompt-badge {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+
+.install-prompt-icon {
+  border-radius: 14px;
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.22);
+}
+
+.install-prompt-recommended {
+  display: inline-block;
+  padding: 3px 10px;
+  border-radius: var(--radius-pill);
+  background: var(--yellow-primary);
+  color: #000000;
+  font-size: 0.72rem;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.install-prompt-title {
+  margin: 0;
+  font-size: 1.2rem;
+  font-weight: 800;
+  line-height: 1.25;
+}
+
+.install-prompt-preview {
+  width: 100%;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: var(--yellow-primary);
+  color: #000000;
+  border: 1px solid rgba(0, 0, 0, 0.14);
+}
+
+.install-prompt-preview-name {
+  font-size: 1.05rem;
+  font-weight: 800;
+  line-height: 1.2;
+  word-break: break-word;
+}
+
+.install-prompt-preview-sub {
+  margin-top: 3px;
+  font-size: 0.84rem;
+  font-weight: 600;
+  opacity: 0.85;
+  word-break: break-word;
+}
+
+.install-prompt-body {
+  margin: 0;
+  font-size: 0.88rem;
+  line-height: 1.45;
+  color: var(--text-secondary);
+}
+
+.install-prompt-cta-app {
+  width: 100%;
+  min-height: 52px;
+  text-decoration: none;
+  font-size: 0.96rem;
+  letter-spacing: 0.01em;
+}
+
+.install-prompt-cta-pwa {
+  appearance: none;
+  border: none;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 0.88rem;
+  font-weight: 600;
+  padding: 8px 14px;
+  border-radius: 10px;
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.install-prompt-cta-pwa:hover {
+  color: var(--text-primary);
+  background: var(--surface-subtle);
 }

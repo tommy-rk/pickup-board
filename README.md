@@ -58,7 +58,7 @@ https://tommy-rk.github.io/pickup-board/#name=Peter+Wolf&sub=LH+402&theme=airpor
 
 ## Privacy & Anonymous Analytics
 
-Passenger names, flight numbers, and uploaded logos remain strictly on your device. Anonymous usage statistics (Google Analytics 4) are **enabled by default** to help improve the app and can be **disabled at any time** via the toggle at the bottom of **Settings** (*Anonymous Usage Statistics*). When disabled, Google Analytics is not loaded at all.
+Passenger names, flight numbers, and uploaded logos stay **on your device** and are never sent to analytics or crash reporting. *(Exception: if an Android recipient without the app taps **Install App on Google Play** on the prompt for a shared link, the board text is forwarded via Google Play's Install Referrer so the freshly installed app opens the sign automatically; tapping **Continue in browser (PWA)** keeps everything 100% client-side in the URL `#` fragment.)* Anonymous usage statistics (Google Analytics 4) are **enabled by default** to help improve the app and can be **disabled at any time** via the toggle at the bottom of **Settings** (*Anonymous Usage Statistics*). When disabled, Google Analytics is not loaded at all.
 
 ---
 

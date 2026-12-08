@@ -1,4 +1,4 @@
-const CACHE_VERSION = '2.1.8';
+const CACHE_VERSION = '2.2.0';
 const CACHE_PREFIX = 'pickupboard-pwa-';
 const CACHE_NAME = `${CACHE_PREFIX}v${CACHE_VERSION}`;
 const NAVIGATION_TIMEOUT_MS = 2000;
