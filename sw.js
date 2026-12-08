@@ -67,6 +67,9 @@ self.addEventListener('fetch', (event) => {
     event.respondWith(
       fetchWithTimeout(new Request('./index.html', { cache: 'no-cache' }), NAVIGATION_TIMEOUT_MS)
         .then((response) => {
+          if (response && response.redirected) {
+            return Response.redirect(response.url, 302);
+          }
           const contentType = (response.headers.get('content-type') || '').toLowerCase();
           if (response && response.ok && contentType.includes('text/html')) {
             const copy = response.clone();

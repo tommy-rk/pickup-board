@@ -9,11 +9,14 @@
   <meta name="keywords" content="pickup board, airport pickup sign, taxi name sign, chauffeur board, digital welcome sign, abholschild, flughafen abholschild, iPad pickup sign">
   <meta name="theme-color" content="#FFD600" id="meta-theme-color">
 
+  <link rel="canonical" href="https://pickupboard.kuczek.de/">
+
   <!-- Open Graph / Social Sharing -->
   <meta property="og:type" content="website">
+  <meta property="og:url" content="https://pickupboard.kuczek.de/">
   <meta property="og:title" content="Pickup Board – Digital Airport Pickup Sign">
   <meta property="og:description" content="Instant maximum-size passenger pickup sign for taxi &amp; chauffeur drivers. Works 100% offline on iPhone, iPad &amp; Android.">
-  <meta property="og:image" content="https://tommy-rk.github.io/pickup-board/icons/icon-512.png">
+  <meta property="og:image" content="https://pickupboard.kuczek.de/icons/icon-512.png">
 
   <!-- iOS / iPadOS Home Screen PWA Support -->
   <meta name="mobile-web-app-capable" content="yes">
@@ -96,6 +99,7 @@
       // Keep non-PII campaign attribution params (utm_*/gclid), never send hash or passenger PII
       var cleanLocation = window.location.origin + window.location.pathname + cleanSearch;
       window.gtag('config', GA_ID, {
+        cookie_domain: 'none',
         page_location: cleanLocation
       });
 

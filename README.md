@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <a href="https://tommy-rk.github.io/pickup-board/"><strong>Launch Web App (PWA)</strong></a>
+  <a href="https://pickupboard.kuczek.de/"><strong>Launch Web App (PWA)</strong></a>
   &nbsp;•&nbsp;
   <a href="https://play.google.com/store/apps/details?id=de.kuczek.pickupboard"><strong>Get Android App on Google Play</strong></a>
 </p>
@@ -30,7 +30,7 @@
 
 ## Install on iPhone & iPad (Free, Fullscreen & Offline)
 
-1. Open **[https://tommy-rk.github.io/pickup-board/](https://tommy-rk.github.io/pickup-board/)** in **Safari**.
+1. Open **[https://pickupboard.kuczek.de/](https://pickupboard.kuczek.de/)** in **Safari**.
 2. Tap the **Share** button → **Add to Home Screen**.
 3. Launch **Pickup Board** directly from your Home Screen — fullscreen, offline-capable, and ready in 1 second.
 
@@ -43,7 +43,7 @@
 Send a ready-to-display pickup board link directly to a chauffeur via WhatsApp or SMS — tapping the link opens the fullscreen sign immediately. Parameters are encoded in the URL fragment (`#...`), so passenger names stay **100% client-side** and are never sent to web servers or analytics:
 
 ```text
-https://tommy-rk.github.io/pickup-board/#name=Peter+Wolf&sub=LH+402&theme=airport&show=1
+https://pickupboard.kuczek.de/#name=Peter+Wolf&sub=LH+402&theme=airport&show=1
 ```
 
 | Parameter | Values | Description |

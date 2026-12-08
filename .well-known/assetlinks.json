@@ -1,0 +1,14 @@
+[
+  {
+    "relation": [
+      "delegate_permission/common.handle_all_urls"
+    ],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "de.kuczek.pickupboard",
+      "sha256_cert_fingerprints": [
+        "DF:D3:8B:21:5C:CB:09:CC:2B:8C:DA:C9:5C:0F:EF:F8:22:2A:1D:F7:95:59:A6:A3:A9:38:A5:B6:18:76:80:91"
+      ]
+    }
+  }
+]
