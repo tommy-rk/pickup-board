@@ -1,7 +1,7 @@
 (() => {
   'use strict';
 
-  const APP_VERSION = '2.3.1';
+  const APP_VERSION = '2.3.2';
   const STORAGE_KEY = 'pickupboard_pwa_state_v1';
   const CUSTOM_LOGO_STORAGE_KEY = 'pickupboard_custom_logo_v1';
   const GA_MEASUREMENT_ID = 'G-YZ4YGHVGPW';
@@ -1087,7 +1087,7 @@
   }
 
   /* ========================================================================
-     Localization (21 Languages synced from Android strings.xml)
+     Localization (25 Languages synced from Android strings.xml)
      ======================================================================== */
 
   function resolveLanguageCode() {
@@ -1101,6 +1101,7 @@
     for (const lang of candidates) {
       const base = String(lang).toLowerCase().split(/[-_]/)[0];
       if (base === 'in' && available.id) return 'id';
+      if ((base === 'no' || base === 'nn') && available.nb) return 'nb';
       if (available[base]) return base;
     }
     return 'en';
@@ -2174,6 +2175,7 @@
 
   function closeBoard(fromPopstate = false) {
     if (!isBoardActive) return;
+    const wasDemo = activeBoardIsDemo;
     flushBoardClosed('user_close');
     isBoardActive = false;
     activeBoardIsDemo = false;
@@ -2191,19 +2193,22 @@
     exitBrowserFullscreen();
     trackScreenView('InputScreen');
 
+    const shouldFocusPassengerInput =
+      wasDemo && !state.passengerName.trim() && !state.subDetails.trim();
     const isTextInput = lastFocusedBeforeBoard &&
       (lastFocusedBeforeBoard.tagName === 'INPUT' || lastFocusedBeforeBoard.tagName === 'TEXTAREA');
-    const focusTarget =
-      !isTextInput &&
-      lastFocusedBeforeBoard &&
-      typeof lastFocusedBeforeBoard.focus === 'function' &&
-      document.contains(lastFocusedBeforeBoard)
+    const focusTarget = shouldFocusPassengerInput
+      ? el.inputPassenger
+      : !isTextInput &&
+        lastFocusedBeforeBoard &&
+        typeof lastFocusedBeforeBoard.focus === 'function' &&
+        document.contains(lastFocusedBeforeBoard)
         ? lastFocusedBeforeBoard
         : el.btnShowBoard;
     lastFocusedBeforeBoard = null;
     if (focusTarget && typeof focusTarget.focus === 'function') {
       try {
-        focusTarget.focus({ preventScroll: true });
+        focusTarget.focus({ preventScroll: !shouldFocusPassengerInput });
       } catch {
         // Ignore focus errors
       }
@@ -2919,12 +2924,12 @@
     }
 
     el.linkPlayStoreCard.addEventListener('click', () => {
-      trackEvent('google_play_clicked', { source: 'banner' });
+      trackEvent('google_play_clicked', { cta_source: 'banner' });
     });
 
     if (el.linkPlayStoreSettings) {
       el.linkPlayStoreSettings.addEventListener('click', () => {
-        trackEvent('google_play_clicked', { source: 'settings' });
+        trackEvent('google_play_clicked', { cta_source: 'settings' });
       });
     }
 
@@ -2932,7 +2937,7 @@
       el.btnInstallPromptPlay.addEventListener('click', () => {
         const pending = pendingInstallPrompt;
         trackEvent('install_prompt_play_clicked', { platform: 'pwa' });
-        trackEvent('google_play_clicked', { source: 'magic_link_interstitial' });
+        trackEvent('google_play_clicked', { cta_source: 'magic_link_interstitial' });
         // Build intent:// URL dynamically on click (never placed in DOM <a href>) so GA4
         // Enhanced Measurement outbound click tracking can never capture link_url containing PII.
         const intentUrl = buildAndroidAppIntentUrl({

@@ -20,11 +20,12 @@
 ## Key Features
 
 * **Maximum Readability Without Mid-Word Breaks:** Automatically calculates the largest possible font size across `Auto`, `1 Line`, `2 Lines`, or `3 Lines` while keeping every word intact.
-* **5 High-Contrast Themes:** *Airport Signal* (Yellow/Black), *OLED Black*, *Daylight*, *Night Mode* (warm amber), and the classic *Chalkboard* with wooden frame.
+* **5 High-Contrast Themes + Custom Brand Colors:** *Airport Signal* (Yellow/Black), *OLED Black*, *Daylight*, *Night Mode* (warm amber), classic *Chalkboard* with wooden frame, plus *Custom Brand Colors* with 6 quick presets and live WCAG contrast check.
 * **Custom Company Logo & Icons:** Choose built-in Taxi, Airport, VIP, or Hotel icons — or upload your own company logo directly from your photo library.
+* **Pinned Favorites & 1-Tap Flight Status:** Pin up to 5 recurring guests or hotel shuttles at the top of your history, and check live flight status with one tap whenever a flight number is entered.
 * **100% Offline Ready (PWA):** Works reliably inside airport terminals and underground garages without mobile reception, and keeps the display awake via the Screen Wake Lock API.
-* **21 Languages Built In:** Automatically matches your device language (English, German, Spanish, French, Italian, Portuguese, Dutch, Polish, Turkish, Arabic, Chinese, Japanese, Hindi, Korean, Russian, Ukrainian, Greek, Thai, Indonesian, Vietnamese, and Romanian).
-* **Recent Passengers History:** Quick-select chips for the last 5 passengers including flight number or company details.
+* **25 Languages Built In:** Automatically matches your device language (English, German, Spanish, French, Italian, Portuguese, Dutch, Polish, Turkish, Arabic, Chinese, Japanese, Hindi, Korean, Russian, Ukrainian, Greek, Thai, Indonesian, Vietnamese, Romanian, Finnish, Swedish, Danish, and Norwegian).
+* **Recent Passengers History:** Quick-select chips for up to 5 pinned favorites plus the last 5 passengers including flight number or company details.
 
 ---
 
@@ -50,7 +51,8 @@ https://pickupboard.kuczek.de/#name=Peter+Wolf&sub=LH+402&theme=airport&show=1
 | :--- | :--- | :--- |
 | `name` | Any text | Passenger name (e.g. `Peter+Wolf`) |
 | `sub` / `flight` | Any text | Optional flight number, company, or note (e.g. `LH+402`) |
-| `theme` | `airport`, `oled`, `daylight`, `night`, `chalkboard` | Optional color theme |
+| `theme` | `airport`, `oled`, `daylight`, `night`, `chalkboard`, `custom` | Optional color theme |
+| `bg` / `fg` | 6-digit hex (e.g. `0D1B2A`, `E0B84C`) | Optional custom brand background & text colors (with `theme=custom`) |
 | `lines` | `auto`, `1`, `2`, `3` | Optional line layout |
 | `show` | `1` | Opens fullscreen board immediately |
 
