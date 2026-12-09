@@ -1,13 +1,26 @@
 (() => {
   'use strict';
 
-  const APP_VERSION = '2.2.1';
+  const APP_VERSION = '2.3.0';
   const STORAGE_KEY = 'pickupboard_pwa_state_v1';
   const CUSTOM_LOGO_STORAGE_KEY = 'pickupboard_custom_logo_v1';
   const GA_MEASUREMENT_ID = 'G-YZ4YGHVGPW';
   const FEEDBACK_EMAIL = 'pickupboard@kuczek.de';
   const MIN_FONT_SIZE_PX = 8;
   const MAX_FONT_SIZE_PX = 480;
+  const MAX_HISTORY_ITEMS = 5;
+  const MAX_PINNED_FAVORITES = 5;
+  const DEFAULT_CUSTOM_BG = '#0D1B2A';
+  const DEFAULT_CUSTOM_FG = '#E0B84C';
+
+  const CUSTOM_BRAND_PRESETS = [
+    { bg: '#0D1B2A', fg: '#E0B84C' },
+    { bg: '#5C0F24', fg: '#FFF8E7' },
+    { bg: '#0F3D2E', fg: '#F2C94C' },
+    { bg: '#1F2937', fg: '#F3F4F6' },
+    { bg: '#1034A6', fg: '#FFFFFF' },
+    { bg: '#F7F1E3', fg: '#2C1810' }
+  ];
 
   // Exact 1:1 color & config definitions from Android BoardConfig.kt
   const THEMES = {
@@ -65,6 +78,17 @@
       secondary: '#D4E0D7',
       accent: '#D4A373',
       isChalkboard: true
+    },
+    CUSTOM: {
+      id: 'CUSTOM',
+      slug: 'custom',
+      titleKey: 'theme_custom_title',
+      descKey: 'theme_custom_desc',
+      bg: DEFAULT_CUSTOM_BG,
+      text: DEFAULT_CUSTOM_FG,
+      secondary: 'rgba(224, 184, 76, 0.85)',
+      accent: DEFAULT_CUSTOM_FG,
+      isChalkboard: false
     }
   };
 
@@ -125,6 +149,8 @@
     subDetails: '',
     colorTheme: 'AIRPORT_YELLOW',
     previousColorTheme: 'AIRPORT_YELLOW',
+    customBgColor: DEFAULT_CUSTOM_BG,
+    customFgColor: DEFAULT_CUSTOM_FG,
     isNightMode: false,
     fontChoice: 'ROBOTO_BOLD',
     lineMode: 'AUTO',
@@ -132,6 +158,7 @@
     customLogoDataUrl: null,
     keepScreenAwake: true,
     history: [],
+    pinnedHistory: [],
     language: 'auto',
     analyticsEnabled: true
   };
@@ -139,6 +166,149 @@
   /* ========================================================================
      Pure Helpers (shared with automated Node tests)
      ======================================================================== */
+
+  const HEX_COLOR_RE = /^#?([0-9A-Fa-f]{6})$/;
+
+  function normalizeHexColor(raw) {
+    if (typeof raw !== 'string') return null;
+    const match = HEX_COLOR_RE.exec(raw.trim());
+    return match ? `#${match[1].toUpperCase()}` : null;
+  }
+
+  function hexToRgb(hex) {
+    const normalized = normalizeHexColor(hex);
+    if (!normalized) return null;
+    const n = parseInt(normalized.slice(1), 16);
+    return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+  }
+
+  function hexToRgba(hex, alpha) {
+    const rgb = hexToRgb(hex);
+    if (!rgb) return `rgba(255, 255, 255, ${alpha})`;
+    return `rgba(${rgb[0]}, ${rgb[1]}, ${rgb[2]}, ${alpha})`;
+  }
+
+  function relativeLuminance(hex) {
+    const rgb = hexToRgb(hex);
+    if (!rgb) return 0;
+    const [r, g, b] = rgb.map((v) => {
+      const s = v / 255;
+      return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+    });
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  }
+
+  function contrastRatio(bgHex, fgHex) {
+    const l1 = relativeLuminance(bgHex);
+    const l2 = relativeLuminance(fgHex);
+    return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+  }
+
+  function rateContrast(ratio) {
+    if (ratio >= 7.0) return 'excellent';
+    if (ratio >= 4.5) return 'good';
+    return 'low';
+  }
+
+  function bestReadableForeground(bgHex) {
+    return contrastRatio(bgHex, '#FFFFFF') >= contrastRatio(bgHex, '#000000') ? '#FFFFFF' : '#000000';
+  }
+
+  function resolveThemeColors(themeId, customBgHex = DEFAULT_CUSTOM_BG, customFgHex = DEFAULT_CUSTOM_FG) {
+    const base = THEMES[themeId] || THEMES.AIRPORT_YELLOW;
+    if (base.id !== 'CUSTOM') return base;
+    const bg = normalizeHexColor(customBgHex) || DEFAULT_CUSTOM_BG;
+    const text = normalizeHexColor(customFgHex) || DEFAULT_CUSTOM_FG;
+    return {
+      ...base,
+      bg,
+      text,
+      secondary: hexToRgba(text, 0.85),
+      accent: text
+    };
+  }
+
+  // Exact 1:1 port of Android SharedTextParser.extractFlightNumber / buildFlightStatusUrl
+  const FLIGHT_NON_AIRLINE_PREFIXES = new Set([
+    'MR', 'MS', 'DR', 'ST', 'NO', 'NR', 'AM', 'PM',
+    'IN', 'ON', 'AT', 'TO', 'BY', 'OF', 'OR', 'AS', 'IS', 'IT', 'BE', 'DO', 'GO', 'SO',
+    'WE', 'HE', 'ME', 'MY', 'UP', 'IF', 'AN', 'DE', 'LA', 'LE', 'EL', 'AL', 'DI', 'DA', 'DU',
+    'IM', 'UM', 'ZU', 'AB', 'EX', 'CA',
+    'T1', 'T2', 'T3', 'T4', 'T5'
+  ]);
+  const STRICT_FLIGHT_RE = /(?<![\p{L}0-9])([A-Za-z]{2}|[A-Za-z][0-9]|[0-9][A-Za-z]|[A-Z]{3})([ \t\u00A0\u202F]*-?[ \t\u00A0\u202F]*)([0-9]{1,4}[A-Za-z]?)(?![\p{L}0-9])/gu;
+  const STRICT_TIME_OR_GATE_RE = /\b(?:[0-9]{1,2}:[0-9]{2}(?:[ \t\u00A0\u202F]*(?:uhr|am|pm))?|[0-9]{1,2}\.[0-9]{2}[ \t\u00A0\u202F]*uhr|[0-9]{1,2}[ \t\u00A0\u202F]*uhr|gate(?:[ \t\u00A0\u202F]*[a-z]?[0-9]{1,3}[a-z]?|[ \t\u00A0\u202F]+[a-z])|terminal(?:[ \t\u00A0\u202F]*[0-9][a-z]?|[ \t\u00A0\u202F]+[a-z])|t[1-5])\b/gi;
+  const FOLLOWING_UNIT_RE = /^[ \t\u00A0\u202F]*(?:min(?:uten?|utes?)?|std\.?|stunden?|hours?|hrs?|uhr|km|kg|eur|usd|pax|pers\.?|personen|people|koffer|bags?)\b/i;
+
+  function extractFlightNumber(rawText) {
+    if (typeof rawText !== 'string' || !rawText.trim()) return null;
+    const text = Array.from(rawText).slice(0, 160).join('');
+    const excludedRanges = [];
+    STRICT_TIME_OR_GATE_RE.lastIndex = 0;
+    let tm;
+    while ((tm = STRICT_TIME_OR_GATE_RE.exec(text)) !== null) {
+      excludedRanges.push([tm.index, tm.index + tm[0].length - 1]);
+    }
+    STRICT_FLIGHT_RE.lastIndex = 0;
+    let m;
+    while ((m = STRICT_FLIGHT_RE.exec(text)) !== null) {
+      const start = m.index;
+      const end = m.index + m[0].length - 1;
+      if (excludedRanges.some(([s, e]) => start <= e && end >= s)) continue;
+      const rawPrefix = m[1];
+      const separator = m[2];
+      const prefix = rawPrefix.toUpperCase();
+      const digits = m[3];
+      const digitCount = (digits.match(/[0-9]/g) || []).length;
+      const isUppercase = rawPrefix === prefix;
+      const hasDigitInPrefix = /[0-9]/.test(rawPrefix);
+
+      if (rawPrefix.length === 3) {
+        if (!isUppercase || digitCount < 3) continue;
+      } else {
+        // Alphanumeric carrier prefixes without separator (e.g. B12, P23, A12, A380) require >= 3 flight digits
+        if (hasDigitInPrefix && !separator && digitCount < 3) continue;
+        if (prefix === 'CA' && (!isUppercase || digitCount < 3)) continue;
+        if (prefix !== 'CA' && FLIGHT_NON_AIRLINE_PREFIXES.has(prefix)) continue;
+        if (!isUppercase && digitCount < 3) continue;
+      }
+      const after = text.slice(end + 1);
+      if (FOLLOWING_UNIT_RE.test(after)) continue;
+      return `${prefix} ${digits.toUpperCase()}`;
+    }
+    return null;
+  }
+
+  function buildFlightStatusUrl(rawText) {
+    const normalized = extractFlightNumber(rawText);
+    if (!normalized) return null;
+    const params = new URLSearchParams();
+    params.set('q', normalized);
+    return `https://www.google.com/search?${params.toString()}`;
+  }
+
+  function togglePinHistoryState(targetState, rawEntry) {
+    const cleaned = typeof rawEntry === 'string' ? rawEntry.trim() : '';
+    if (!cleaned) return 'failed';
+    const pinned = Array.isArray(targetState.pinnedHistory) ? [...targetState.pinnedHistory] : [];
+    const history = Array.isArray(targetState.history) ? [...targetState.history] : [];
+
+    if (pinned.includes(cleaned)) {
+      const entryName = cleaned.split('|||')[0];
+      targetState.pinnedHistory = pinned.filter((item) => item !== cleaned);
+      targetState.history = [
+        cleaned,
+        ...history.filter((item) => item !== cleaned && item.split('|||')[0] !== entryName)
+      ].slice(0, MAX_HISTORY_ITEMS);
+      return 'unpinned';
+    }
+    if (pinned.length >= MAX_PINNED_FAVORITES) {
+      return 'limit_reached';
+    }
+    targetState.history = history.filter((item) => item !== cleaned);
+    targetState.pinnedHistory = [cleaned, ...pinned].slice(0, MAX_PINNED_FAVORITES);
+    return 'pinned';
+  }
 
   function isValidLogoDataUrl(value) {
     return typeof value === 'string' && /^data:image\/(png|jpeg|jpg|webp|gif);base64,/i.test(value);
@@ -154,10 +324,18 @@
       : (isValidLogoDataUrl(parsed.customLogoDataUrl) ? parsed.customLogoDataUrl : null);
     const rawLogoType = VALID_LOGO_IDS.has(parsed.logoType) ? parsed.logoType : DEFAULT_STATE.logoType;
     const safeLogoType = rawLogoType === 'CUSTOM_GALLERY' && !safeCustomLogo ? 'NONE' : rawLogoType;
+    const safePinnedHistory = Array.isArray(parsed.pinnedHistory)
+      ? [...new Set(parsed.pinnedHistory.filter((item) => typeof item === 'string' && item.trim().length > 0))]
+          .slice(0, MAX_PINNED_FAVORITES)
+      : [];
+    const pinnedSet = new Set(safePinnedHistory);
     const safeHistory = Array.isArray(parsed.history)
-      ? parsed.history.filter((item) => typeof item === 'string' && item.trim().length > 0).slice(0, 5)
+      ? [...new Set(parsed.history.filter((item) => typeof item === 'string' && item.trim().length > 0 && !pinnedSet.has(item)))]
+          .slice(0, MAX_HISTORY_ITEMS)
       : [];
     const safeColorTheme = THEMES[parsed.colorTheme] ? parsed.colorTheme : DEFAULT_STATE.colorTheme;
+    const safeCustomBg = normalizeHexColor(parsed.customBgColor) || DEFAULT_CUSTOM_BG;
+    const safeCustomFg = normalizeHexColor(parsed.customFgColor) || DEFAULT_CUSTOM_FG;
     const safePrevTheme =
       THEMES[parsed.previousColorTheme] && parsed.previousColorTheme !== 'NIGHT_MODE'
         ? parsed.previousColorTheme
@@ -169,6 +347,8 @@
       subDetails: typeof parsed.subDetails === 'string' ? parsed.subDetails : '',
       colorTheme: safeColorTheme,
       previousColorTheme: safePrevTheme,
+      customBgColor: safeCustomBg,
+      customFgColor: safeCustomFg,
       isNightMode: Boolean(parsed.isNightMode),
       fontChoice: FONTS[parsed.fontChoice] ? parsed.fontChoice : DEFAULT_STATE.fontChoice,
       lineMode: LINE_MODES.some((m) => m.id === parsed.lineMode) ? parsed.lineMode : DEFAULT_STATE.lineMode,
@@ -176,6 +356,7 @@
       customLogoDataUrl: safeCustomLogo,
       keepScreenAwake: parsed.keepScreenAwake !== false,
       history: safeHistory,
+      pinnedHistory: safePinnedHistory,
       language: typeof parsed.language === 'string' && parsed.language.length <= 8 ? parsed.language : 'auto',
       analyticsEnabled: parsed.analyticsEnabled !== false
     };
@@ -401,8 +582,23 @@
       if (matchedLine) overrideLines = matchedLine.id;
     }
 
+    let overrideCustomBg = overrideTheme === 'CUSTOM' ? normalizeHexColor(params.get('bg')) : null;
+    let overrideCustomFg = overrideTheme === 'CUSTOM' ? normalizeHexColor(params.get('fg')) : null;
+    if (overrideTheme === 'CUSTOM') {
+      if (overrideCustomBg && !overrideCustomFg) {
+        overrideCustomFg = bestReadableForeground(overrideCustomBg);
+      } else if (!overrideCustomBg && overrideCustomFg) {
+        overrideCustomBg = bestReadableForeground(overrideCustomFg);
+      }
+    }
+
     const boardOverrides = (overrideTheme || overrideLines)
-      ? { colorTheme: overrideTheme, lineMode: overrideLines }
+      ? {
+          colorTheme: overrideTheme,
+          lineMode: overrideLines,
+          ...(overrideCustomBg ? { customBgColor: overrideCustomBg } : {}),
+          ...(overrideCustomFg ? { customFgColor: overrideCustomFg } : {})
+        }
       : null;
 
     if (!hasNameParam && !hasSubParam && !boardOverrides && !showRequested && !isDemoPreview) {
@@ -433,6 +629,8 @@
     subDetails = '',
     colorTheme = 'AIRPORT_YELLOW',
     lineMode = 'AUTO',
+    customBgColor = null,
+    customFgColor = null,
     isDemoPreview = false
   } = {}) {
     const base = 'https://play.google.com/store/apps/details?id=de.kuczek.pickupboard';
@@ -440,6 +638,8 @@
     const cleanSub = isDemoPreview ? '' : sanitizeMagicField(subDetails);
     const themeObj = THEMES[colorTheme];
     const themeSlug = themeObj && themeObj.id !== 'AIRPORT_YELLOW' ? themeObj.slug : '';
+    const safeCustomBg = themeSlug === 'custom' ? normalizeHexColor(customBgColor) : null;
+    const safeCustomFg = themeSlug === 'custom' ? normalizeHexColor(customFgColor) : null;
     const lineObj = LINE_MODES.find((m) => m.id === lineMode);
     const lineSlug = lineObj && lineObj.slug !== 'auto' ? lineObj.slug : '';
 
@@ -454,6 +654,8 @@
         if (subVal) ref.set('pb_sub', subVal);
       }
       if (themeSlug) ref.set('pb_theme', themeSlug);
+      if (safeCustomBg) ref.set('pb_bg', safeCustomBg.slice(1));
+      if (safeCustomFg) ref.set('pb_fg', safeCustomFg.slice(1));
       if (lineSlug) ref.set('pb_lines', lineSlug);
       ref.set('pb_show', '1');
       return ref.toString();
@@ -491,12 +693,16 @@
     subDetails = '',
     colorTheme = null,
     lineMode = null,
+    customBgColor = null,
+    customFgColor = null,
     isDemoPreview = false
   } = {}) {
     const cleanName = isDemoPreview ? '' : sanitizeMagicField(passengerName);
     const cleanSub = isDemoPreview ? '' : sanitizeMagicField(subDetails);
     const themeObj = colorTheme ? THEMES[colorTheme] : null;
     const themeSlug = themeObj ? themeObj.slug : '';
+    const safeCustomBg = themeSlug === 'custom' ? normalizeHexColor(customBgColor) : null;
+    const safeCustomFg = themeSlug === 'custom' ? normalizeHexColor(customFgColor) : null;
     const lineObj = lineMode ? LINE_MODES.find((m) => m.id === lineMode) : null;
     const lineSlug = lineObj ? lineObj.slug : '';
 
@@ -508,6 +714,8 @@
       if (cleanSub) appParams.set('sub', cleanSub);
     }
     if (themeSlug) appParams.set('theme', themeSlug);
+    if (safeCustomBg) appParams.set('bg', safeCustomBg.slice(1));
+    if (safeCustomFg) appParams.set('fg', safeCustomFg.slice(1));
     if (lineSlug) appParams.set('lines', lineSlug);
     appParams.set('show', '1');
 
@@ -516,6 +724,8 @@
       subDetails: cleanSub,
       colorTheme: colorTheme || 'AIRPORT_YELLOW',
       lineMode: lineMode || 'AUTO',
+      customBgColor: safeCustomBg,
+      customFgColor: safeCustomFg,
       isDemoPreview
     });
     return `intent://board?${appParams.toString()}#Intent;scheme=pickupboard;package=de.kuczek.pickupboard;S.browser_fallback_url=${encodeURIComponent(playFallbackUrl)};end`;
@@ -626,6 +836,15 @@
       DEFAULT_STATE,
       THEMES,
       LINE_MODES,
+      CUSTOM_BRAND_PRESETS,
+      normalizeHexColor,
+      contrastRatio,
+      rateContrast,
+      bestReadableForeground,
+      resolveThemeColors,
+      extractFlightNumber,
+      buildFlightStatusUrl,
+      togglePinHistoryState,
       sanitizeLoadedState,
       sanitizeMagicField,
       sanitizeSearchParams,
@@ -698,9 +917,13 @@
     inputSubDetails: document.getElementById('input-subdetails'),
     btnClearPassenger: document.getElementById('btn-clear-passenger'),
     btnClearSubDetails: document.getElementById('btn-clear-subdetails'),
+    flightStatusRow: document.getElementById('flight-status-row'),
+    btnFlightStatus: document.getElementById('btn-flight-status'),
+    labelFlightStatus: document.getElementById('label-flight-status'),
     mainLineChips: document.getElementById('main-line-chips'),
     btnShowBoard: document.getElementById('btn-show-board'),
     historySection: document.getElementById('history-section'),
+    historyHeading: document.getElementById('history-heading'),
     historyList: document.getElementById('history-list'),
     platformCard: document.getElementById('platform-card'),
     platformCardText: document.getElementById('platform-card-text'),
@@ -847,6 +1070,15 @@
   function getEffectiveBoardThemeId() {
     const override = activeBoardOverrides && activeBoardOverrides.colorTheme;
     return override && THEMES[override] ? override : state.colorTheme;
+  }
+
+  function getEffectiveCustomColors(overridesSource = activeBoardOverrides) {
+    const bgOverride = overridesSource && normalizeHexColor(overridesSource.customBgColor);
+    const fgOverride = overridesSource && normalizeHexColor(overridesSource.customFgColor);
+    return {
+      bg: bgOverride || normalizeHexColor(state.customBgColor) || DEFAULT_CUSTOM_BG,
+      fg: fgOverride || normalizeHexColor(state.customFgColor) || DEFAULT_CUSTOM_FG
+    };
   }
 
   function getEffectiveBoardLineMode() {
@@ -1025,10 +1257,34 @@
 
   function updateMetaThemeColor() {
     if (isBoardActive) {
-      el.metaThemeColor.setAttribute('content', THEMES[getEffectiveBoardThemeId()].bg);
+      const custom = getEffectiveCustomColors(activeBoardOverrides);
+      const theme = resolveThemeColors(getEffectiveBoardThemeId(), custom.bg, custom.fg);
+      el.metaThemeColor.setAttribute('content', theme.bg);
     } else {
       el.metaThemeColor.setAttribute('content', state.isNightMode ? '#1A1B1F' : '#FFD600');
     }
+  }
+
+  function updateThemeBadge() {
+    const theme = resolveThemeColors(state.colorTheme, state.customBgColor, state.customFgColor);
+    el.themeBadge.style.backgroundColor = theme.bg;
+    el.themeBadge.style.color = theme.text;
+    const themeLabelFormat = t('theme_label_format');
+    el.themeBadgeLabel.textContent = themeLabelFormat.replace('%1$s', t(theme.titleKey));
+    const badgeAction = el.themeBadge.querySelector('.theme-badge-action');
+    if (badgeAction) badgeAction.style.color = theme.secondary;
+  }
+
+  function updateFlightStatusPill() {
+    if (!el.flightStatusRow || !el.labelFlightStatus) return;
+    const flight = extractFlightNumber(state.subDetails);
+    if (!flight) {
+      el.flightStatusRow.classList.add('hidden');
+      el.labelFlightStatus.textContent = '';
+      return;
+    }
+    el.flightStatusRow.classList.remove('hidden');
+    el.labelFlightStatus.textContent = t('flight_status_check').replace('%1$s', () => flight);
   }
 
   function renderUI() {
@@ -1044,15 +1300,10 @@
     }
     el.btnClearPassenger.classList.toggle('hidden', !state.passengerName);
     el.btnClearSubDetails.classList.toggle('hidden', !state.subDetails);
+    updateFlightStatusPill();
 
     // Active Theme Badge
-    const theme = THEMES[state.colorTheme];
-    el.themeBadge.style.backgroundColor = theme.bg;
-    el.themeBadge.style.color = theme.text;
-    const themeLabelFormat = t('theme_label_format');
-    el.themeBadgeLabel.textContent = themeLabelFormat.replace('%1$s', t(theme.titleKey));
-    const badgeAction = el.themeBadge.querySelector('.theme-badge-action');
-    if (badgeAction) badgeAction.style.color = theme.secondary;
+    updateThemeBadge();
 
     // Main Line Chips
     renderLineChips(el.mainLineChips);
@@ -1119,13 +1370,27 @@
     return svg;
   }
 
+  function formatContrastRatio(ratio) {
+    try {
+      return new Intl.NumberFormat(resolveLanguageCode(), {
+        minimumFractionDigits: 1,
+        maximumFractionDigits: 1
+      }).format(ratio);
+    } catch {
+      return ratio.toFixed(1);
+    }
+  }
+
   function renderThemeList() {
     el.settingsThemeList.textContent = '';
-    Object.values(THEMES).forEach((theme) => {
+    Object.values(THEMES).forEach((baseTheme) => {
+      const theme = resolveThemeColors(baseTheme.id, state.customBgColor, state.customFgColor);
       const selected = state.colorTheme === theme.id;
+      const isCustom = theme.id === 'CUSTOM';
+
       const btn = document.createElement('button');
       btn.type = 'button';
-      btn.className = `theme-item${selected ? ' selected' : ''}`;
+      btn.className = `theme-item${selected && !isCustom ? ' selected' : ''}`;
       btn.setAttribute('aria-pressed', selected ? 'true' : 'false');
 
       const left = document.createElement('span');
@@ -1160,12 +1425,217 @@
         if (theme.id !== 'NIGHT_MODE') {
           state.previousColorTheme = theme.id;
         }
-        if (pendingMagicOverrides) pendingMagicOverrides.colorTheme = null;
+        if (pendingMagicOverrides) {
+          pendingMagicOverrides.colorTheme = null;
+          pendingMagicOverrides.customBgColor = null;
+          pendingMagicOverrides.customFgColor = null;
+        }
         saveState();
         trackEvent('theme_selected', { color_theme: theme.id });
         renderUI();
       });
-      el.settingsThemeList.appendChild(btn);
+
+      if (!isCustom) {
+        el.settingsThemeList.appendChild(btn);
+        return;
+      }
+
+      const customWrap = document.createElement('div');
+      customWrap.className = `theme-custom-wrap${selected ? ' selected' : ''}`;
+      customWrap.appendChild(btn);
+
+      if (selected) {
+        const panel = document.createElement('div');
+        panel.className = 'custom-colors-panel';
+
+        // 1-Tap Presets
+        const presetsLabel = document.createElement('p');
+        presetsLabel.className = 'custom-presets-label';
+        presetsLabel.textContent = t('custom_colors_presets');
+        panel.appendChild(presetsLabel);
+
+        const presetsRow = document.createElement('div');
+        presetsRow.className = 'custom-presets-row';
+        const presetButtons = [];
+        CUSTOM_BRAND_PRESETS.forEach((preset) => {
+          const pBtn = document.createElement('button');
+          pBtn.type = 'button';
+          pBtn.className = 'custom-preset-btn';
+          pBtn.style.background = preset.bg;
+          pBtn.style.color = preset.fg;
+          pBtn.textContent = 'Aa';
+          pBtn.setAttribute('aria-label', `${preset.bg} / ${preset.fg}`);
+          pBtn.addEventListener('click', () => {
+            applyCustomColorChange(preset.bg, preset.fg, true);
+          });
+          presetButtons.push({ btn: pBtn, preset });
+          presetsRow.appendChild(pBtn);
+        });
+        panel.appendChild(presetsRow);
+
+        // BG + Swap + FG pickers
+        const pickersRow = document.createElement('div');
+        pickersRow.className = 'custom-color-pickers';
+
+        function createColorTile(labelKey, inputId, initialHex, onInput, onChange) {
+          const tile = document.createElement('label');
+          tile.className = 'custom-color-tile';
+          tile.setAttribute('for', inputId);
+
+          const swatchWrap = document.createElement('span');
+          swatchWrap.className = 'custom-color-swatch-wrap';
+          swatchWrap.style.background = initialHex;
+
+          const input = document.createElement('input');
+          input.type = 'color';
+          input.id = inputId;
+          input.value = initialHex;
+          input.setAttribute('aria-label', t(labelKey));
+          input.addEventListener('input', (e) => onInput(e.target.value));
+          input.addEventListener('change', (e) => onChange(e.target.value));
+          swatchWrap.appendChild(input);
+
+          const meta = document.createElement('span');
+          meta.className = 'custom-color-meta';
+          const lbl = document.createElement('span');
+          lbl.className = 'custom-color-label';
+          lbl.textContent = t(labelKey);
+          const hexEl = document.createElement('span');
+          hexEl.className = 'custom-color-hex';
+          hexEl.textContent = initialHex;
+          meta.appendChild(lbl);
+          meta.appendChild(hexEl);
+
+          tile.appendChild(swatchWrap);
+          tile.appendChild(meta);
+          return { tile, swatchWrap, input, hexEl };
+        }
+
+        const bgTile = createColorTile(
+          'custom_color_background',
+          'input-custom-bg',
+          theme.bg,
+          (val) => applyCustomColorChange(val, state.customFgColor, false),
+          (val) => applyCustomColorChange(val, state.customFgColor, true)
+        );
+        const swapBtn = document.createElement('button');
+        swapBtn.type = 'button';
+        swapBtn.className = 'custom-swap-btn';
+        swapBtn.id = 'btn-swap-custom-colors';
+        swapBtn.setAttribute('aria-label', t('cd_swap_colors'));
+        swapBtn.title = t('cd_swap_colors');
+        swapBtn.appendChild(createSvgIcon('M6.99 11 3 15l3.99 4v-3H14v-2H6.99v-3zM21 9l-3.99-4v3H10v2h7.01v3L21 9z'));
+        swapBtn.addEventListener('click', () => {
+          applyCustomColorChange(state.customFgColor, state.customBgColor, true);
+        });
+        const fgTile = createColorTile(
+          'custom_color_text',
+          'input-custom-fg',
+          theme.text,
+          (val) => applyCustomColorChange(state.customBgColor, val, false),
+          (val) => applyCustomColorChange(state.customBgColor, val, true)
+        );
+
+        pickersRow.appendChild(bgTile.tile);
+        pickersRow.appendChild(swapBtn);
+        pickersRow.appendChild(fgTile.tile);
+        panel.appendChild(pickersRow);
+
+        // Live Mini Board Preview
+        const miniPreview = document.createElement('div');
+        miniPreview.className = 'custom-mini-preview';
+        const miniName = document.createElement('div');
+        miniName.className = 'custom-mini-name';
+        miniName.textContent = state.passengerName.trim() || t('demo_passenger_name');
+        miniPreview.appendChild(miniName);
+        const subText = state.subDetails.trim();
+        if (subText) {
+          const miniSub = document.createElement('div');
+          miniSub.className = 'custom-mini-sub';
+          miniSub.textContent = subText;
+          miniPreview.appendChild(miniSub);
+        }
+        panel.appendChild(miniPreview);
+
+        // Live WCAG Contrast Banner
+        const contrastBanner = document.createElement('div');
+        contrastBanner.className = 'custom-contrast-banner';
+        const contrastText = document.createElement('span');
+        const fixBtn = document.createElement('button');
+        fixBtn.type = 'button';
+        fixBtn.className = 'custom-contrast-fix-btn hidden';
+        fixBtn.textContent = t('btn_improve_contrast');
+        fixBtn.addEventListener('click', () => {
+          const bestFg = bestReadableForeground(state.customBgColor);
+          applyCustomColorChange(state.customBgColor, bestFg, true);
+        });
+        contrastBanner.appendChild(contrastText);
+        contrastBanner.appendChild(fixBtn);
+        panel.appendChild(contrastBanner);
+
+        function syncCustomPanelInPlace() {
+          const curBg = normalizeHexColor(state.customBgColor) || DEFAULT_CUSTOM_BG;
+          const curFg = normalizeHexColor(state.customFgColor) || DEFAULT_CUSTOM_FG;
+          swatch.style.background = curBg;
+          swatch.style.color = curFg;
+          bgTile.swatchWrap.style.background = curBg;
+          if (String(bgTile.input.value || '').toUpperCase() !== curBg) {
+            bgTile.input.value = curBg;
+          }
+          bgTile.hexEl.textContent = curBg;
+          fgTile.swatchWrap.style.background = curFg;
+          if (String(fgTile.input.value || '').toUpperCase() !== curFg) {
+            fgTile.input.value = curFg;
+          }
+          fgTile.hexEl.textContent = curFg;
+          miniPreview.style.background = curBg;
+          miniPreview.style.color = curFg;
+
+          presetButtons.forEach(({ btn: pBtn, preset }) => {
+            const active = curBg === preset.bg && curFg === preset.fg;
+            pBtn.classList.toggle('active', active);
+            pBtn.setAttribute('aria-pressed', active ? 'true' : 'false');
+          });
+
+          const ratio = contrastRatio(curBg, curFg);
+          const rating = rateContrast(ratio);
+          const ratioStr = formatContrastRatio(ratio);
+          contrastBanner.className = `custom-contrast-banner ${rating}`;
+          const msgKey = rating === 'excellent'
+            ? 'contrast_excellent'
+            : rating === 'good'
+              ? 'contrast_good'
+              : 'contrast_low';
+          contrastText.textContent = t(msgKey).replace('%1$s', () => ratioStr);
+          fixBtn.classList.toggle('hidden', rating !== 'low');
+        }
+
+        function applyCustomColorChange(nextBg, nextFg, commitNow) {
+          const safeBg = normalizeHexColor(nextBg);
+          const safeFg = normalizeHexColor(nextFg);
+          if (!safeBg || !safeFg) return;
+          state.customBgColor = safeBg;
+          state.customFgColor = safeFg;
+          if (pendingMagicOverrides) {
+            pendingMagicOverrides.colorTheme = null;
+            pendingMagicOverrides.customBgColor = null;
+            pendingMagicOverrides.customFgColor = null;
+          }
+          syncCustomPanelInPlace();
+          updateThemeBadge();
+          updateMetaThemeColor();
+          if (commitNow) {
+            saveState();
+          } else {
+            scheduleTextSave();
+          }
+        }
+
+        syncCustomPanelInPlace();
+        customWrap.appendChild(panel);
+      }
+
+      el.settingsThemeList.appendChild(customWrap);
     });
   }
 
@@ -1206,29 +1676,73 @@
     });
   }
 
-  function renderHistory() {
-    if (!state.history.length) {
+  function renderHistory(focusPinEntry = null) {
+    const pinnedList = Array.isArray(state.pinnedHistory) ? state.pinnedHistory : [];
+    const pinnedSet = new Set(pinnedList);
+    const recentList = (Array.isArray(state.history) ? state.history : []).filter((item) => !pinnedSet.has(item));
+
+    if (!pinnedList.length && !recentList.length) {
       el.historySection.classList.add('hidden');
       el.historyList.textContent = '';
       return;
     }
 
     el.historySection.classList.remove('hidden');
+    if (el.historyHeading) {
+      el.historyHeading.textContent = pinnedList.length
+        ? t('pinned_and_recent_passengers')
+        : t('recent_passengers');
+    }
     el.historyList.textContent = '';
 
-    state.history.forEach((entry) => {
+    const orderedEntries = [
+      ...pinnedList.map((entry) => ({ entry, pinned: true })),
+      ...recentList.map((entry) => ({ entry, pinned: false }))
+    ];
+
+    let pinButtonToFocus = null;
+    orderedEntries.forEach(({ entry, pinned }) => {
       const parts = entry.split('|||');
       const name = parts[0] || '';
       const sub = parts[1] || '';
       const label = sub ? `${name} • ${sub}` : name;
 
       const wrap = document.createElement('div');
-      wrap.className = 'history-chip';
+      wrap.className = `history-chip${pinned ? ' pinned' : ''}`;
+
+      const pinBtn = document.createElement('button');
+      pinBtn.type = 'button';
+      pinBtn.className = 'history-chip-pin';
+      // Keep aria-label constant so aria-pressed announces toggle state cleanly without duplication
+      pinBtn.setAttribute('aria-label', `${t('cd_pin_favorite')}: ${name}`);
+      pinBtn.title = pinned ? t('cd_unpin_favorite') : t('cd_pin_favorite');
+      pinBtn.setAttribute('aria-pressed', pinned ? 'true' : 'false');
+      pinBtn.appendChild(createSvgIcon(
+        pinned
+          ? 'M16 9V4h1c.55 0 1-.45 1-1s-.45-1-1-1H7c-.55 0-1 .45-1 1s.45 1 1 1h1v5c0 1.66-1.34 3-3 3v2h5.97v7l1 1 1-1v-7H19v-2c-1.66 0-3-1.34-3-3z'
+          : 'M14 4v5c0 1.12.37 2.16 1 3H9c.65-.86 1-1.9 1-3V4h4m3-2H7c-.55 0-1 .45-1 1s.45 1 1 1h1v5c0 1.66-1.34 3-3 3v2h5.97v7l1 1 1-1v-7H19v-2c-1.66 0-3-1.34-3-3V4h1c.55 0 1-.45 1-1s-.45-1-1-1z'
+      ));
+      pinBtn.addEventListener('click', () => {
+        const res = togglePinHistoryState(state, entry);
+        if (res === 'limit_reached') {
+          showToast(t('pin_limit_reached'));
+          return;
+        }
+        if (res === 'failed') return;
+        saveState();
+        trackEvent('favorite_toggled', {
+          action: res === 'pinned' ? 'pin' : 'unpin',
+          pinned_count: state.pinnedHistory.length
+        });
+        renderHistory(entry);
+      });
+      if (focusPinEntry && focusPinEntry === entry) {
+        pinButtonToFocus = pinBtn;
+      }
 
       const mainBtn = document.createElement('button');
       mainBtn.type = 'button';
       mainBtn.className = 'history-chip-main';
-      mainBtn.appendChild(createSvgIcon('M13 3a9 9 0 0 0-9 9H1l3.89 3.89.07.14L9 12H6c0-3.87 3.13-7 7-7s7 3.13 7 7-3.13 7-7 7c-1.93 0-3.68-.79-4.94-2.06l-1.42 1.42A8.954 8.954 0 0 0 13 21a9 9 0 0 0 0-18zm-1 5v5l4.28 2.54.72-1.21-3.5-2.08V8H12z'));
       const textSpan = document.createElement('span');
       textSpan.className = 'history-chip-text';
       textSpan.textContent = label;
@@ -1240,21 +1754,34 @@
         renderUI();
       });
 
-      const delBtn = document.createElement('button');
-      delBtn.type = 'button';
-      delBtn.className = 'history-chip-del';
-      delBtn.setAttribute('aria-label', `${t('cd_clear')} ${name}`);
-      delBtn.appendChild(createSvgIcon('M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z'));
-      delBtn.addEventListener('click', () => {
-        state.history = state.history.filter((item) => item !== entry);
-        saveState();
-        renderUI();
-      });
-
+      wrap.appendChild(pinBtn);
       wrap.appendChild(mainBtn);
-      wrap.appendChild(delBtn);
+
+      // Pinned favorites hide the X delete button to protect permanent templates from accidental deletion
+      if (!pinned) {
+        const delBtn = document.createElement('button');
+        delBtn.type = 'button';
+        delBtn.className = 'history-chip-del';
+        delBtn.setAttribute('aria-label', `${t('cd_clear')} ${name}`);
+        delBtn.appendChild(createSvgIcon('M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z'));
+        delBtn.addEventListener('click', () => {
+          state.history = state.history.filter((item) => item !== entry);
+          saveState();
+          renderUI();
+        });
+        wrap.appendChild(delBtn);
+      }
+
       el.historyList.appendChild(wrap);
     });
+
+    if (pinButtonToFocus && typeof pinButtonToFocus.focus === 'function') {
+      try {
+        pinButtonToFocus.focus({ preventScroll: true });
+      } catch {
+        // Ignore focus errors
+      }
+    }
   }
 
   /* ========================================================================
@@ -1266,9 +1793,12 @@
     const safeSub = sub.replace(/\|\|\||;;;/g, ' ').trim();
     if (!safeName) return;
 
-    const filtered = state.history.filter((item) => item.split('|||')[0] !== safeName);
     const encoded = safeSub ? `${safeName}|||${safeSub}` : safeName;
-    state.history = [encoded, ...filtered].slice(0, 5);
+    if (Array.isArray(state.pinnedHistory) && state.pinnedHistory.includes(encoded)) {
+      return;
+    }
+    const filtered = state.history.filter((item) => item.split('|||')[0] !== safeName);
+    state.history = [encoded, ...filtered].slice(0, MAX_HISTORY_ITEMS);
   }
 
   function fitBoardTexts() {
@@ -1287,7 +1817,8 @@
   }
 
   function renderBoardContent() {
-    const theme = THEMES[getEffectiveBoardThemeId()];
+    const customColors = getEffectiveCustomColors(activeBoardOverrides);
+    const theme = resolveThemeColors(getEffectiveBoardThemeId(), customColors.bg, customColors.fg);
     const font = FONTS[state.fontChoice];
     const effectiveLineMode = getEffectiveBoardLineMode();
 
@@ -1418,6 +1949,8 @@
 
     const overrideThemeId = (magic.boardOverrides && magic.boardOverrides.colorTheme) || null;
     const overrideLineMode = (magic.boardOverrides && magic.boardOverrides.lineMode) || null;
+    const overrideCustomBg = (magic.boardOverrides && magic.boardOverrides.customBgColor) || null;
+    const overrideCustomFg = (magic.boardOverrides && magic.boardOverrides.customFgColor) || null;
     const cleanName = magic.isDemoPreview ? '' : state.passengerName.trim();
     const cleanSub = magic.isDemoPreview ? '' : state.subDetails.trim();
 
@@ -1427,10 +1960,13 @@
       boardOverrides: magic.boardOverrides || null,
       overrideThemeId,
       overrideLineMode,
+      overrideCustomBg,
+      overrideCustomFg,
       isDemoPreview: Boolean(magic.isDemoPreview)
     };
 
-    const previewTheme = THEMES[overrideThemeId || state.colorTheme] || THEMES.AIRPORT_YELLOW;
+    const previewCustom = getEffectiveCustomColors(magic.boardOverrides);
+    const previewTheme = resolveThemeColors(overrideThemeId || state.colorTheme, previewCustom.bg, previewCustom.fg);
     const mainPreviewText = cleanName || cleanSub || t('demo_passenger_name');
     const subPreviewText = cleanName ? cleanSub : '';
 
@@ -1767,6 +2303,7 @@
     if (isSettingsOpen || isBoardActive) return;
     lastFocusedBeforeSettings = document.activeElement;
     isSettingsOpen = true;
+    renderThemeList();
     el.settingsOverlay.classList.add('open');
     syncOverlayInertState();
     if (el.btnCloseSettings && typeof el.btnCloseSettings.focus === 'function') {
@@ -1950,6 +2487,11 @@
       const effectiveThemeId = getEffectiveBoardThemeId();
       if (effectiveThemeId !== 'AIRPORT_YELLOW') {
         params.set('theme', THEMES[effectiveThemeId].slug);
+        if (effectiveThemeId === 'CUSTOM') {
+          const custom = getEffectiveCustomColors(activeBoardOverrides);
+          params.set('bg', custom.bg.slice(1));
+          params.set('fg', custom.fg.slice(1));
+        }
       }
       const effectiveLineMode = getEffectiveBoardLineMode();
       const lineObj = LINE_MODES.find((m) => m.id === effectiveLineMode);
@@ -2181,6 +2723,7 @@
     el.inputSubDetails.addEventListener('input', (e) => {
       state.subDetails = e.target.value;
       el.btnClearSubDetails.classList.toggle('hidden', !state.subDetails);
+      updateFlightStatusPill();
       scheduleTextSave();
     });
 
@@ -2210,9 +2753,23 @@
       state.subDetails = '';
       el.inputSubDetails.value = '';
       el.btnClearSubDetails.classList.add('hidden');
+      updateFlightStatusPill();
       el.inputSubDetails.focus();
       saveState();
     });
+
+    if (el.btnFlightStatus) {
+      el.btnFlightStatus.addEventListener('click', () => {
+        const statusUrl = buildFlightStatusUrl(state.subDetails);
+        if (!statusUrl) return;
+        trackEvent('flight_status_clicked', { platform: 'pwa' });
+        if (typeof window.open === 'function') {
+          window.open(statusUrl, '_blank', 'noopener,noreferrer');
+        } else {
+          window.location.href = statusUrl;
+        }
+      });
+    }
 
     el.btnShowBoard.addEventListener('click', () => openBoard());
     el.themeBadge.addEventListener('click', () => openSettings());
@@ -2283,7 +2840,11 @@
     el.toggleNightMode.addEventListener('change', (e) => {
       const enabled = e.target.checked;
       applyNightModeToggle(state, enabled);
-      if (pendingMagicOverrides) pendingMagicOverrides.colorTheme = null;
+      if (pendingMagicOverrides) {
+        pendingMagicOverrides.colorTheme = null;
+        pendingMagicOverrides.customBgColor = null;
+        pendingMagicOverrides.customFgColor = null;
+      }
       saveState();
       trackEvent('night_mode_toggled', { state: enabled ? 'on' : 'off' });
       renderUI();
@@ -2379,6 +2940,8 @@
           subDetails: pending ? pending.subDetails : '',
           colorTheme: pending ? pending.overrideThemeId : null,
           lineMode: pending ? pending.overrideLineMode : null,
+          customBgColor: pending ? pending.overrideCustomBg : null,
+          customFgColor: pending ? pending.overrideCustomFg : null,
           isDemoPreview: Boolean(pending && pending.isDemoPreview)
         });
         if (typeof window.location.assign === 'function') {
