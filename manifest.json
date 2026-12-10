@@ -10,7 +10,7 @@
   "display": "standalone",
   "display_override": ["fullscreen", "standalone"],
   "orientation": "any",
-  "background_color": "#1C1B1F",
+  "background_color": "#F6F4EF",
   "theme_color": "#FFD600",
   "categories": ["travel", "utilities", "business"],
   "icons": [

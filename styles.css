@@ -133,6 +133,7 @@ select {
   height: 40px;
   border-radius: 10px;
   object-fit: cover;
+  border: 1px solid var(--border);
   box-shadow: var(--shadow-sm);
   flex-shrink: 0;
 }
