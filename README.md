@@ -24,7 +24,7 @@
 * **Custom Company Logo & Icons:** Choose built-in Taxi, Airport, VIP, or Hotel icons — or upload your own company logo directly from your photo library.
 * **Pinned Favorites & 1-Tap Flight Status:** Pin up to 5 recurring guests or hotel shuttles at the top of your history, and check live flight status with one tap whenever a flight number is entered.
 * **100% Offline Ready (PWA):** Works reliably inside airport terminals and underground garages without mobile reception, and keeps the display awake via the Screen Wake Lock API.
-* **25 Languages Built In:** Automatically matches your device language (English, German, Spanish, French, Italian, Portuguese, Dutch, Polish, Turkish, Arabic, Chinese, Japanese, Hindi, Korean, Russian, Ukrainian, Greek, Thai, Indonesian, Vietnamese, Romanian, Finnish, Swedish, Danish, and Norwegian).
+* **74 Languages (77 Locales) Built In:** Automatically matches your device language across every Android OS & Material 3 locale — including Simplified & Traditional Chinese (`zh`, `zh-Hant`), Brazilian & European Portuguese (`pt`, `pt-PT`), Serbian Cyrillic & Latin (`sr`, `sr-Latn`), plus full RTL layout for Arabic, Hebrew, Persian, and Urdu.
 * **Recent Passengers History:** Quick-select chips for up to 5 pinned favorites plus the last 5 passengers including flight number or company details.
 
 ---

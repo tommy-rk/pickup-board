@@ -1,7 +1,7 @@
 (() => {
   'use strict';
 
-  const APP_VERSION = '2.3.4';
+  const APP_VERSION = '2.3.5';
   const STORAGE_KEY = 'pickupboard_pwa_state_v1';
   const CUSTOM_LOGO_STORAGE_KEY = 'pickupboard_custom_logo_v1';
   const GA_MEASUREMENT_ID = 'G-YZ4YGHVGPW';
@@ -314,6 +314,25 @@
     return typeof value === 'string' && /^data:image\/(png|jpeg|jpg|webp|gif);base64,/i.test(value);
   }
 
+  const VALID_LANGUAGE_TAG_REGEX = /^[a-z]{2,3}(?:-[A-Za-z0-9]{2,4})*$/;
+  const EUROPEAN_PT_REGIONS = new Set(['pt', 'ao', 'mz', 'cv', 'gw', 'st', 'tl', 'lu', 'ch', 'gq', 'mo']);
+  const UNSUPPORTED_SCRIPT_LOCALE_RULES = {
+    pa: { scripts: new Set(['arab']), regions: new Set(['pk']) },
+    uz: { scripts: new Set(['cyrl', 'arab']), regions: new Set() },
+    az: { scripts: new Set(['arab']), regions: new Set(['ir']) },
+    mn: { scripts: new Set(['mong']), regions: new Set(['cn']) },
+    bs: { scripts: new Set(['cyrl']), regions: new Set() },
+    ms: { scripts: new Set(['arab']), regions: new Set() }
+  };
+
+  function hasOwnKey(obj, key) {
+    return Boolean(obj) && Object.prototype.hasOwnProperty.call(obj, key);
+  }
+
+  function isValidStoredLanguage(value) {
+    return typeof value === 'string' && (value === 'auto' || (value.length <= 12 && VALID_LANGUAGE_TAG_REGEX.test(value)));
+  }
+
   function sanitizeLoadedState(parsed, externalLogoDataUrl = null) {
     if (!parsed || typeof parsed !== 'object') {
       const safeExternal = isValidLogoDataUrl(externalLogoDataUrl) ? externalLogoDataUrl : null;
@@ -357,7 +376,7 @@
       keepScreenAwake: parsed.keepScreenAwake !== false,
       history: safeHistory,
       pinnedHistory: safePinnedHistory,
-      language: typeof parsed.language === 'string' && parsed.language.length <= 8 ? parsed.language : 'auto',
+      language: isValidStoredLanguage(parsed.language) ? parsed.language : 'auto',
       analyticsEnabled: parsed.analyticsEnabled !== false
     };
   }
@@ -857,6 +876,8 @@
       buildAndroidAppIntentUrl,
       shouldShowAndroidInstallPrompt,
       formatShareMessage,
+      formatContrastRatio,
+      resolveLanguageCode,
       classifyLengthBucket,
       classifyDurationBucket,
       classifyMainTextType,
@@ -1087,22 +1108,70 @@
   }
 
   /* ========================================================================
-     Localization (25 Languages synced from Android strings.xml)
+     Localization (77 Locales synced from Android strings.xml)
      ======================================================================== */
 
   function resolveLanguageCode() {
     const available = window.PICKUP_I18N || {};
-    if (state.language && state.language !== 'auto' && available[state.language]) {
+    if (state.language && state.language !== 'auto' && hasOwnKey(available, state.language)) {
       return state.language;
     }
     const candidates = navigator.languages && navigator.languages.length
       ? navigator.languages
       : [navigator.language || 'en'];
     for (const lang of candidates) {
-      const base = String(lang).toLowerCase().split(/[-_]/)[0];
-      if (base === 'in' && available.id) return 'id';
-      if ((base === 'no' || base === 'nn') && available.nb) return 'nb';
-      if (available[base]) return base;
+      const parts = String(lang || '').trim().toLowerCase().split(/[-_]/).filter(Boolean);
+      if (!parts.length) continue;
+      const base = parts[0];
+      const rest = parts.slice(1);
+
+      // Skip locales requesting a script/region whose written script differs from our translation (matches Android CLDR)
+      const scriptRule = hasOwnKey(UNSUPPORTED_SCRIPT_LOCALE_RULES, base)
+        ? UNSUPPORTED_SCRIPT_LOCALE_RULES[base]
+        : null;
+      if (
+        scriptRule &&
+        (rest.some((sub) => scriptRule.scripts.has(sub)) ||
+          (!rest.includes('latn') && !rest.includes('guru') && !rest.includes('cyrl') && rest.some((sub) => scriptRule.regions.has(sub))))
+      ) {
+        continue;
+      }
+
+      if (base === 'yue') {
+        if (hasOwnKey(available, 'zh-Hant')) return 'zh-Hant';
+      }
+      if (base === 'zh') {
+        if (
+          hasOwnKey(available, 'zh-Hant') &&
+          !rest.includes('hans') &&
+          (rest.includes('hant') || rest.includes('tw') || rest.includes('hk') || rest.includes('mo'))
+        ) {
+          return 'zh-Hant';
+        }
+        if (hasOwnKey(available, 'zh')) return 'zh';
+      }
+      if (base === 'pt') {
+        if (hasOwnKey(available, 'pt-PT') && rest.some((sub) => EUROPEAN_PT_REGIONS.has(sub))) {
+          return 'pt-PT';
+        }
+        if (hasOwnKey(available, 'pt')) return 'pt';
+      }
+      if (base === 'sr') {
+        if (
+          hasOwnKey(available, 'sr-Latn') &&
+          (rest.includes('latn') || (!rest.includes('cyrl') && rest.includes('me')))
+        ) {
+          return 'sr-Latn';
+        }
+        if (hasOwnKey(available, 'sr')) return 'sr';
+      }
+
+      if (base === 'in' && hasOwnKey(available, 'id')) return 'id';
+      if (base === 'iw' && hasOwnKey(available, 'he')) return 'he';
+      if (base === 'tl' && hasOwnKey(available, 'fil')) return 'fil';
+      if ((base === 'no' || base === 'nn') && hasOwnKey(available, 'nb')) return 'nb';
+      if (base === 'mo' && hasOwnKey(available, 'ro')) return 'ro';
+      if (hasOwnKey(available, base)) return base;
     }
     return 'en';
   }
@@ -1371,9 +1440,10 @@
     return svg;
   }
 
-  function formatContrastRatio(ratio) {
+  function formatContrastRatio(ratio, localeCode) {
+    const code = localeCode || resolveLanguageCode();
     try {
-      return new Intl.NumberFormat(resolveLanguageCode(), {
+      return new Intl.NumberFormat(`${code}-u-nu-latn`, {
         minimumFractionDigits: 1,
         maximumFractionDigits: 1
       }).format(ratio);
